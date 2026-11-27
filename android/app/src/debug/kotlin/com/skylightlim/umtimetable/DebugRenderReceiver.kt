@@ -56,7 +56,8 @@ import java.io.File
  * the frame): --es state aim|working|done|trouble|camera (the camera refused), --es what "WIX1001 tutorial" as
  * from auto attendance's notification (the reason line and Open in Spectrum); --es second NAME with a second
  * account, and then also --es state half (the user marked, the code changed before the second) or out (the
- * second account has to sign in again). view webbar --es bar second: the second account's sign-in.
+ * second account has to sign in again); --ef pulse MS: the frame MS into its pulse while aiming (0–510 moves).
+ * view webbar --es bar second: the second account's sign-in.
  */
 class DebugRenderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -242,17 +243,13 @@ class DebugRenderReceiver : BroadcastReceiver() {
             "done" -> screen.show(ScanScreen.Mood.DONE, "Marked present",
                 "WIX1001 · " + if (second != null) "Spectrum recorded you and $second at 10:02." else "Spectrum recorded it at 10:02.", "Done" to {})
             "half" -> screen.show(ScanScreen.Mood.AIM, "Marked you", "Not ${second ?: "your second account"} yet: the code changed on the way. Keep it in the frame.", null, quiet = true)
-            "out" -> screen.show(ScanScreen.Mood.AIM, "Point at the QR code",
-                "Hold the lecturer's code in the frame: one scan marks you and ${second ?: "your second account"}. ${second ?: "Your second account"} needs to sign in again first.",
-                "Sign in again" to {}, quiet = true)
+            "out" -> screen.show(ScanScreen.Mood.AIM, "", "${second ?: "Your second account"} needs to sign in again before a scan marks them.", "Sign in again" to {}, quiet = true)
             "trouble" -> screen.show(ScanScreen.Mood.TROUBLE, "Only on UM's Wi-Fi", "Spectrum takes this session from the campus network only. Join UM's Wi-Fi, then scan again.", null, quiet = true)
             "camera" -> screen.show(ScanScreen.Mood.TROUBLE, "The camera is off", "Let ${c.getString(R.string.app_name)} use the camera to read the lecturer's QR code. It only reads codes: nothing is kept or sent but the code's link, to Spectrum.", "Allow the camera" to {})
-            else -> screen.show(ScanScreen.Mood.AIM, "Point at the QR code",
-                listOfNotNull(if (what != null) why else null,
-                    if (second != null) "Hold the lecturer's code in the frame: one scan marks you and $second." else "Hold the lecturer's code in the frame. Pinch to zoom in on a screen far away.").joinToString(" "),
-                if (what != null) "Open in Spectrum" to {} else null, quiet = true)
+            // Aiming: no card, but from auto attendance's notification, why and the class's page.
+            else -> if (what != null) screen.show(ScanScreen.Mood.AIM, "", why, "Open in Spectrum" to {}, quiet = true) else screen.clear()
         }
-        screen.settle()
+        screen.settle(if (intent.hasExtra("pulse")) intent.getFloatExtra("pulse", 0f) else null)
         // The "camera": a lecture-hall grey, and a made-up code (sessid 1) a little smaller than the frame.
         val matrix = com.google.zxing.qrcode.QRCodeWriter().encode("https://spectrum.um.edu.my/mod/attendance/attendance.php?qrpass=Abc123&sessid=1",
             com.google.zxing.BarcodeFormat.QR_CODE, 0, 0, mapOf(com.google.zxing.EncodeHintType.MARGIN to 2))

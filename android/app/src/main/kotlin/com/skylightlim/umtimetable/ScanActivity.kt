@@ -277,29 +277,21 @@ class ScanActivity : Activity() {
 
     // --- what the screen says ----------------------------------------------------------------
 
+    /**
+     * Aiming: only the camera and the pulsing frame, no words, as in Google's code scanner. A card comes up
+     * only with something to do: the second account to sign in again (said before a scan finds out), or, from
+     * auto attendance's notification, why it couldn't mark the class and its page a button away.
+     */
     private fun aim() {
         if (done) return
         blocked = false
         aiming = true
-        val marked = accounts.filter { it.marked != null }
-        val left = accounts.filter { it.marked == null }
-        val hint = when {
-            marked.isNotEmpty() -> "Marked ${whoAll(marked)}. Hold the code in the frame again for ${whoAll(left)}."
-            second != null -> "Hold the lecturer's code in the frame: one scan marks you and ${who(second!!)}."
-            else -> "Hold the lecturer's code in the frame. Pinch to zoom in on a screen far away."
-        }
-        // The second account has to sign in again first (Microsoft wants its owner): said before a scan finds out.
         val secondOut = second?.takeIf { it.marked == null && it.state == "signedout" }
-        screen.show(
-            ScanScreen.Mood.AIM, "Point at the QR code",
-            listOfNotNull(why, hint, secondOut?.let { "${whoAtStart(it)} needs to sign in again first." }).joinToString(" "),
-            when {
-                secondOut != null -> "Sign in again" to { signInSecond() }
-                pageUrl != null -> "Open in Spectrum" to { openSpectrum(pageUrl!!) }
-                else -> null
-            },
-            quiet = true,
-        )
+        when {
+            secondOut != null -> screen.show(ScanScreen.Mood.AIM, "", "${whoAtStart(secondOut)} needs to sign in again before a scan marks them.", "Sign in again" to { signInSecond() }, quiet = true)
+            pageUrl != null && you.marked == null -> screen.show(ScanScreen.Mood.AIM, "", why ?: "", "Open in Spectrum" to { openSpectrum(pageUrl!!) }, quiet = true)
+            else -> screen.clear()
+        }
     }
 
     private fun noCamera() {
@@ -761,9 +753,9 @@ class ScanActivity : Activity() {
 
 /**
  * The scanner's face over the camera: a top bar like the web screens' (the class small in the accent,
- * "Scan to mark" in Big Shoulders, a Close pill), the [Finder] frame, a zoom badge while pinching and a
- * card at the bottom saying what's going on, with a button when there's something to do. The camera
- * isn't part of it, so the debug renderer can draw it alone.
+ * "Scan to mark" in Big Shoulders, a Close pill), the [Finder] frame, a zoom badge while pinching and,
+ * only when there's something to say, a card at the bottom ([show]; [clear] drops it away), with a button
+ * when there's something to do. The camera isn't part of it, so the debug renderer can draw it alone.
  */
 class ScanScreen(private val ui: Ui, what: String?, onClose: (View) -> Unit) {
     enum class Mood { AIM, WORKING, DONE, TROUBLE }
@@ -833,6 +825,7 @@ class ScanScreen(private val ui: Ui, what: String?, onClose: (View) -> Unit) {
             background = ui.shape(p.surface, 24f)
             setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(20))
             isClickable = true // a press on the card doesn't reach the camera behind it
+            visibility = View.INVISIBLE // until there's something to say ([show])
             addView(status)
             addView(body, ui.wide(top = 8f))
             addView(button, ui.wide(top = 16f))
@@ -869,7 +862,6 @@ class ScanScreen(private val ui: Ui, what: String?, onClose: (View) -> Unit) {
     /** The bar and the card rise in; then the status and its line roll over as they change. */
     fun enter() {
         Motion.enter(bar, ui.dp(12).toFloat())
-        Motion.riseIn(card, ui.dp(40).toFloat())
         if (Motion.enabled) {
             close.alpha = 0f
             close.post {
@@ -889,9 +881,18 @@ class ScanScreen(private val ui: Ui, what: String?, onClose: (View) -> Unit) {
      * what it does): in the accent, or grey when [quiet] (another way round, while scanning is still the way).
      */
     fun show(mood: Mood, title: String, line: String, action: Pair<String, () -> Unit>?, quiet: Boolean = false) {
+        // Coming back up, its words are set as they are, then the card rises with them.
+        val rising = card.visibility != View.VISIBLE || cardGoing
+        if (rising) {
+            (status as RollText).rolls = false
+            (body as RollText).rolls = false
+        }
         status.text = title
+        status.visibility = if (title.isEmpty()) View.GONE else View.VISIBLE
+        (body.layoutParams as LinearLayout.LayoutParams).topMargin = if (title.isEmpty()) 0 else ui.dp(8)
         body.text = line
-        val was = button.visibility == View.VISIBLE
+        body.visibility = if (line.isEmpty()) View.GONE else View.VISIBLE
+        val was = button.visibility == View.VISIBLE && !rising
         if (action == null) button.visibility = View.GONE
         else {
             button.background = ui.pressable(ui.shape(if (quiet) ui.p.surface2 else ui.p.accent, 14f), 14f)
@@ -902,14 +903,54 @@ class ScanScreen(private val ui: Ui, what: String?, onClose: (View) -> Unit) {
             button.visibility = View.VISIBLE
             if (!was && view.isLaidOut) Motion.pop(button, 0.9f)
         }
-        if (mood != this.mood) {
-            this.mood = mood
-            finder.mood(mood)
+        (button.layoutParams as LinearLayout.LayoutParams).topMargin = if (title.isEmpty() && line.isEmpty()) 0 else ui.dp(16)
+        if (rising) {
+            cardGoing = false
+            card.animate().cancel()
+            card.alpha = 1f
+            card.visibility = View.VISIBLE
+            Motion.riseIn(card, ui.dp(40).toFloat())
+            view.post {
+                (status as RollText).rolls = true
+                (body as RollText).rolls = true
+            }
         }
+        setMood(mood)
     }
 
-    /** Every move of the frame at its end, at once (for a still of a state). */
-    fun settle() = finder.settle()
+    /** Nothing to say: the card drops away, leaving the camera and the frame ([mood]). */
+    fun clear(mood: Mood = Mood.AIM) {
+        setMood(mood)
+        if (card.visibility != View.VISIBLE || cardGoing) return
+        cardGoing = true
+        if (!Motion.enabled || !card.isLaidOut) return dropped()
+        card.animate().translationY(card.height / 2f).alpha(0f).setDuration(180).setInterpolator(Motion.EXIT).withEndAction { if (cardGoing) dropped() }.start()
+    }
+
+    private fun dropped() {
+        cardGoing = false
+        card.visibility = View.INVISIBLE
+        card.translationY = 0f
+        card.alpha = 1f
+    }
+
+    /** The card is dropping away ([clear]). */
+    private var cardGoing = false
+
+    private fun setMood(mood: Mood) {
+        if (mood == this.mood) return
+        this.mood = mood
+        finder.mood(mood)
+    }
+
+    /** Every move at its end, at once (for a still of a state); with [pulseAt], the frame [pulseAt] ms into its pulse. */
+    fun settle(pulseAt: Float? = null) {
+        finder.settle()
+        pulseAt?.let(finder::pose)
+        card.animate().cancel()
+        card.translationY = 0f
+        card.alpha = 1f
+    }
 
     /** The zoom pinched to, for a moment. */
     fun showZoom(z: Float) {
@@ -923,8 +964,8 @@ class ScanScreen(private val ui: Ui, what: String?, onClose: (View) -> Unit) {
 
 /**
  * Where to hold the code: the camera dimmed around a rounded square, its corners marked in the accent.
- * Aiming, the corners breathe; marking, they close in and the square glows; done, a tick pops up in an
- * accent disc; trouble, the corners go white and shake their heads.
+ * Aiming, the corners pulse like a heartbeat ([pulse]); marking, they close in and the square glows; done, a
+ * tick pops up in an accent disc; trouble, the corners go white and shake their heads.
  */
 @SuppressLint("ViewConstructor")
 class Finder(private val ui: Ui) : View(ui.context) {
@@ -981,6 +1022,33 @@ class Finder(private val ui: Ui) : View(ui.context) {
         moves.clear()
     }
 
+    /**
+     * The frame's size [ms] into a pulse: out to [OUT] in 170 ms, in to [IN] in the next 170, back to 1 in 170,
+     * then still (measured off Google's scanner on the 9 Pro: +5% and −3% every 1.5 s; here a little more, and quicker).
+     */
+    private fun pulse(ms: Float): Float {
+        fun ease(t: Float) = 1f - (1f - t) * (1f - t) // fast, then slowing
+        fun smooth(t: Float) = t * t * (3f - 2f * t)
+        return when {
+            ms < 170f -> 1f + (OUT - 1f) * ease(ms / 170f)
+            ms < 340f -> OUT + (IN - OUT) * smooth((ms - 170f) / 170f)
+            ms < 510f -> IN + (1f - IN) * ease((ms - 340f) / 170f)
+            else -> 1f
+        }
+    }
+
+    private companion object {
+        const val PULSE_MS = 1400L
+        const val OUT = 1.06f
+        const val IN = 0.97f
+    }
+
+    /** For a still: the frame held [ms] into its pulse. */
+    fun pose(ms: Float) {
+        squeeze = pulse(ms)
+        invalidate()
+    }
+
     /** Every move at its end, the breathing at rest. */
     fun settle() {
         moves.toList().forEach { it.end() }
@@ -1012,14 +1080,14 @@ class Finder(private val ui: Ui) : View(ui.context) {
                 move(lit, 0f, Motion.QUICK) { lit = it }
                 move(ticked, 0f, Motion.QUICK) { ticked = it }
                 shake = 0f
-                // In and out, slowly, as if looking.
-                if (Motion.enabled) breathing = ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = 1400
-                    startDelay = 600
-                    repeatMode = ValueAnimator.REVERSE
+                // A heartbeat, as Google's code scanner does: still, then the corners leap out, snap back in
+                // past their place and settle, half a second of each [PULSE_MS].
+                if (Motion.enabled) breathing = ValueAnimator.ofFloat(0f, PULSE_MS.toFloat()).apply {
+                    duration = PULSE_MS
+                    startDelay = 400
                     repeatCount = ValueAnimator.INFINITE
-                    interpolator = android.view.animation.AccelerateDecelerateInterpolator()
-                    addUpdateListener { squeeze = 1f - 0.035f * (it.animatedValue as Float); invalidate() }
+                    interpolator = android.view.animation.LinearInterpolator()
+                    addUpdateListener { squeeze = pulse(it.animatedValue as Float); invalidate() }
                     start()
                 }
             }

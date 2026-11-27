@@ -405,6 +405,21 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
                         setView(id)
                     }
                 }
+                // A long press on any tab opens the attendance QR scanner (ScanActivity), once signed in to Spectrum;
+                // before that it's a tap. TalkBack offers it as "Scan attendance QR".
+                isHapticFeedbackEnabled = false // the app's own vibration instead, at the user's level
+                setOnLongClickListener { v ->
+                    if (!SpectrumStore.signedIn(this@MainActivity)) return@setOnLongClickListener false
+                    Haptics.threshold(v, true)
+                    startActivity(ScanActivity.intent(this@MainActivity))
+                    true
+                }
+                accessibilityDelegate = object : View.AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Scan attendance QR"))
+                    }
+                }
             }
             tabs.addView(tab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = ui.dp(8) })
             tabViews[id] = Triple(tab, icon, text)
