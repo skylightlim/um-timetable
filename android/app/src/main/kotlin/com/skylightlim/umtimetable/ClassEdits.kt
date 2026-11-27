@@ -9,7 +9,7 @@ import org.json.JSONObject
  * [ShortForms] are, so getting it again from TimeEdit doesn't lose them. A class is known by what TimeEdit
  * gave it ([key]): one TimeEdit later moves is a new class, and the change made to the old one stays behind.
  *
- * A class can also be deleted ([GONE], from its card on Week: [ClassCard]): it stays gone until the user
+ * A class can also be deleted ([GONE], from its card, held on Week or Day: [ClassCard]): it stays gone until the user
  * gets the timetable from TimeEdit again ([bringBack]), as the card says.
  *
  * `{courses: {CODE: {name?, slot?}}, classes: {KEY: {day?, start?, end?, type?, room?, lecturer?, gone?}}}`; a

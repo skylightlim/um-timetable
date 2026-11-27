@@ -14,11 +14,11 @@ import android.widget.LinearLayout
 import android.window.OnBackInvokedDispatcher
 
 /**
- * A class's card, out of the week grid: a long press on a class pops its cell out of the grid into a card,
- * the flight the plan card takes ([PlanSheet]). On it, the course's colour with the class's day and time,
+ * A class's card: a long press on a class, in the week grid or on Day, pops it out into a card, the flight
+ * the plan card takes ([PlanSheet]). On it, the course's colour with the class's day and time,
  * the course and where; and Delete, held as Sign out is ([HoldButton]), which deletes the class every week
  * ([ClassEdits.delete]) until the timetable is got from TimeEdit again. Deleted, the card vanishes in a spin;
- * closed, it goes back down into its cell.
+ * closed, it goes back down into its cell or Day's card.
  */
 object ClassCard {
     /** The card's views: [close] is what its buttons do, "delete" or "close" (set by [show]). */
@@ -61,7 +61,7 @@ object ClassCard {
         return c
     }
 
-    /** Shows [s]'s card flying out of [from], its cell in the week grid (screen coordinates); [onDeleted] runs once it's deleted. */
+    /** Shows [s]'s card flying out of [from], its cell in the week grid or its card on Day (screen coordinates); [onDeleted] runs once it's deleted. */
     fun show(ui: Ui, from: RectF, s: Session, onDeleted: () -> Unit) {
         val ctx = ui.context
         val c = build(ui, s)

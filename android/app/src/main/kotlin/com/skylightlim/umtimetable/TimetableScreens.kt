@@ -50,7 +50,7 @@ interface Host {
      * [plan] ([isNew] if it isn't saved yet); it can run to [maxEnd] at most; an hour is [hourPx] tall.
      */
     fun openPlan(from: RectF, plan: Plan, isNew: Boolean, maxEnd: Int, hourPx: Float) = Unit
-    /** Opens class [s]'s card ([ClassCard]) out of the week grid's cell [from] (screen coordinates): a long press on it. */
+    /** Opens class [s]'s card ([ClassCard]) out of [from] (screen coordinates), its cell in the week grid or its card on Day: a long press on it. */
     fun openClass(from: RectF, s: Session) = Unit
 }
 
@@ -475,6 +475,7 @@ object DayScreen {
             setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(16))
             contentDescription = "$now, $left. ${describe(s)}${attendance?.let { ". ${it.short}" }.orEmpty()}"
             setOnClickListener { h.openSheet(s.course, s) }
+            holdOpens(h, this, s)
             setTag(R.id.tour, Tour.CLASS)
             setTag(R.id.tour_session, s)
             addView(ui.row().apply {
@@ -522,10 +523,21 @@ object DayScreen {
         }, 16f)
         card.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(15))
         card.setOnClickListener { h.openSheet(s.course, s) }
+        holdOpens(h, card, s)
         card.setTag(R.id.tour, Tour.CLASS)
         card.setTag(R.id.tour_session, s)
         card.contentDescription = "${if (past) "Finished. " else ""}${describe(s)}"
         return card
+    }
+
+    /** A long press on [card] pops class [s]'s card ([ClassCard]) out of it, as a long press on Week's grid does: Delete is there. */
+    private fun holdOpens(h: Host, card: View, s: Session) {
+        card.isHapticFeedbackEnabled = false // the app's own vibration instead, at the user's level
+        card.setOnLongClickListener { v ->
+            Haptics.threshold(v, true)
+            h.openClass(Motion.onScreen(v), s)
+            true
+        }
     }
 
     private fun describe(s: Session) = "${clockText(s.start)} to ${clockText(s.end)}, ${s.course.name}, ${s.type}, " +
