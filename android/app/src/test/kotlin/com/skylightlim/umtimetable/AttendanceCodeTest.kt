@@ -85,6 +85,23 @@ class AttendanceCodeTest {
         assertEquals(link, QrDecoder.decode(px, 400, 400))
     }
 
+    @Test fun readsACodeFromACameraFrame() {
+        // The scanner's camera frames: brightness only, each row padded (here 640 × 480 in rows of 704 bytes),
+        // a code a little off centre on lecture-hall grey.
+        val text = "$site/mod/attendance/attendance.php?qrpass=aB3dE6&sessid=48213"
+        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 240, 240, mapOf(EncodeHintType.MARGIN to 2))
+        val width = 640
+        val height = 480
+        val stride = 704
+        val y = ByteArray(stride * height) { 0x80.toByte() }
+        for (row in 0 until matrix.height) for (col in 0 until matrix.width) {
+            y[(row + 150) * stride + col + 260] = if (matrix[col, row]) 0x10 else 0xF0.toByte()
+        }
+        assertEquals(text, QrDecoder.decodeFrame(y, stride, width, height, hard = false))
+        assertEquals(text, QrDecoder.decodeFrame(y, stride, width, height, hard = true))
+        assertNull(QrDecoder.decodeFrame(ByteArray(stride * height) { 0x80.toByte() }, stride, width, height, hard = true))
+    }
+
     @Test fun aPictureWithoutACode() {
         val px = IntArray(400 * 300) { i -> if ((i / 400 / 20 + i % 400 / 20) % 2 == 0) WHITE else BLACK }
         assertNull(QrDecoder.decode(px, 400, 300))

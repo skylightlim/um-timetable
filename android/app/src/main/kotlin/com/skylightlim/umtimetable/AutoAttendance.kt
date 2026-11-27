@@ -52,7 +52,8 @@ import kotlin.concurrent.thread
  * a session not open yet, a lecturer's password, a QR code, the campus network only. When that first try
  * doesn't mark it, the pictures on the activity's page and the session's are read for the session's QR
  * code ([AttendanceCode], [pageCode]): a lecturer who put it there has put its password in it, and the
- * code's link marks the user with no one touching the phone.
+ * code's link marks the user with no one touching the phone. Still not marked, a tap on the notification
+ * opens the QR scanner for that class ([ScanActivity]): the lecturer's code marks it from there.
  *
  * The alarm starts a short foreground service ([AutoAttendanceService]) for it: Android lets an app's
  * foreground service use mobile data even when the user has turned the app's background data off, and
@@ -312,18 +313,25 @@ object AutoAttendance {
         ).filterNotNull().joinToString(", ")
     }
 
-    /** Says how it went, in the place of the session's "Attendance open" notification. */
+    /**
+     * Says how it went, in the place of the session's "Attendance open" notification. Not marked, it opens the
+     * QR scanner for the class (its attendance page a button away there), but for a sign-in, which Spectrum's
+     * own page asks for.
+     */
     private fun notify(c: Context, s: Session, id: String, url: String, answer: JSONObject) {
         val what = "${s.course.code} ${s.type.lowercase()}"
+        val key = "att-$id"
         if (answer.optBoolean("ok")) {
             val status = answer.optString("status").ifBlank { "present" }.lowercase()
             val how = if (answer.has("first")) ", with the QR code on its page" else ""
-            Notify.post(c, Notify.ATTENDANCE, "att-$id", "Marked $status · $what", "Spectrum recorded your attendance at ${SpectrumStore.hm(System.currentTimeMillis())}$how.", Notify.openSpectrum(c, url))
+            Notify.post(c, Notify.ATTENDANCE, key, "Marked $status · $what", "Spectrum recorded your attendance at ${SpectrumStore.hm(System.currentTimeMillis())}$how.", Notify.openSpectrum(c, url))
             return
         }
-        val why = AttendanceHistory.why(answer.optString("error"))
+        val error = answer.optString("error")
+        val why = AttendanceHistory.why(error)
         if (!Notify.allowed(c)) AttendanceLog.add(c, "notifications are off: the user isn't told")
-        Notify.post(c, Notify.ATTENDANCE, "att-$id", "Couldn't mark attendance · $what", "$why Tap to mark it yourself.", Notify.openSpectrum(c, url))
+        if (error == "signedout") Notify.post(c, Notify.ATTENDANCE, key, "Couldn't mark attendance · $what", "$why Tap to mark it yourself.", Notify.openSpectrum(c, url))
+        else Notify.post(c, Notify.ATTENDANCE, key, "Couldn't mark attendance · $what", "$why Tap to scan the lecturer's QR code.", ScanActivity.pending(c, what, why, url, key))
     }
 
     /**
@@ -460,8 +468,10 @@ object AutoAttendance {
     /**
      * Runs the script in [web]'s page and hands its answer to [done], over a port only Spectrum's page can
      * take. With [link] (a session's link from its QR code), the script opens that instead of the page's own.
+     * The QR scanner's pages use it too, the user's and the second account's ([ScanActivity]). One at a time
+     * on a page: the script answers the first message that comes.
      */
-    private fun ask(web: WebView, dry: Boolean, link: String? = null, done: (JSONObject) -> Unit) {
+    internal fun ask(web: WebView, dry: Boolean, link: String? = null, done: (JSONObject) -> Unit) {
         val (mine, theirs) = web.createWebMessageChannel()
         mine.setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
             override fun onMessage(port: WebMessagePort, message: WebMessage) {

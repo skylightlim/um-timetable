@@ -23,6 +23,7 @@ import kotlin.concurrent.thread
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es haptic tick|back|cross|uncross
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es fake signin
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es mayaSite http://localhost:8765/
+ *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es second warm [--es link URL]|forget
  */
 class DebugSpectrumReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -35,6 +36,30 @@ class DebugSpectrumReceiver : BroadcastReceiver() {
             TimetableWidget.updateAll(c)
             Log.i("UMTimetable", "debug: names ${Timetable.load(c).courses.joinToString { "${it.code}=${it.name}" }}")
             return
+        }
+        // --es second warm: the second account's page (SecondAccountService, its own process) opened as the scanner
+        // opens it, each state it reports logged ("debug: second state …"), then let go after 40 s; with --es link URL,
+        // that link marked there too ("debug: second answer …"), let go after 100 s. --es second forget: SecondAccount.forget, as Remove.
+        when (intent.getStringExtra("second")) {
+            "warm" -> {
+                lateinit var link: SecondAccountLink
+                var sent = false
+                link = SecondAccountLink(c) { state ->
+                    Log.i("UMTimetable", "debug: second state $state")
+                    if (!sent && state != "loading") intent.getStringExtra("link")?.let { url ->
+                        sent = true
+                        link.mark(url) { Log.i("UMTimetable", "debug: second answer $it") }
+                    }
+                }
+                Log.i("UMTimetable", "debug: second bind ${link.bind()}")
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ link.unbind(); Log.i("UMTimetable", "debug: second unbound") }, if (intent.hasExtra("link")) 100_000 else 40_000)
+                return
+            }
+            "forget" -> {
+                SecondAccount.forget(c)
+                Log.i("UMTimetable", "debug: second forgotten; name ${SecondAccount.name(c)}")
+                return
+            }
         }
         // --es fake signin: a made-up Spectrum sign-in and a saved file, to try Sign out without a real
         // account (keep the network off: Spectrum would refuse the token and sign the app out).

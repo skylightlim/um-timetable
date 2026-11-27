@@ -3,6 +3,7 @@ package com.skylightlim.umtimetable
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
+import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
@@ -52,7 +53,8 @@ data class AttendanceCode(val sessid: Long, val qrpass: String?) {
 /**
  * Reads a QR code from a picture's pixels ([argb], row after row): a lecturer's upload of the session's
  * code, or a screenshot with the code somewhere in it. A plain code on white reads as a "pure" one when a
- * photo-style look misses it, and a light-on-dark one is tried inverted.
+ * photo-style look misses it, and a light-on-dark one is tried inverted. The scanner's camera frames go
+ * to [decodeFrame].
  */
 object QrDecoder {
     private val formats = listOf(BarcodeFormat.QR_CODE)
@@ -72,5 +74,21 @@ object QrDecoder {
             }
         }
         return null
+    }
+
+    private val quick = mapOf(DecodeHintType.POSSIBLE_FORMATS to formats)
+    private val hard = quick + (DecodeHintType.TRY_HARDER to true)
+
+    /**
+     * A camera frame's code ([ScanActivity]): [y] is the frame's brightness, [rowStride] bytes a row (often more
+     * than [width]). [hard] looks harder and slower: the scanner asks for it every other frame. Null when none reads.
+     */
+    fun decodeFrame(y: ByteArray, rowStride: Int, width: Int, height: Int, hard: Boolean): String? {
+        val source = PlanarYUVLuminanceSource(y, rowStride, height, 0, 0, width, height, false)
+        return try {
+            QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)), if (hard) this.hard else quick).text
+        } catch (e: ReaderException) {
+            null
+        }
     }
 }

@@ -120,6 +120,8 @@ object SettingsSheet {
 
         val tt = h.timetable
         val reminders = ClassReminders.CHOICES
+        // The second account's name ("" when Spectrum didn't say it), null with none.
+        val second = if (signedIn) SecondAccount.name(context) else null
         group("Classes", listOfNotNull(
             timetable(h, tt),
             exams(h, context),
@@ -137,6 +139,10 @@ object SettingsSheet {
                     // Its alarms have to wake the app: ask for that now, while the user is here for it.
                     if (on) BatteryHelp.offer(ui, force = true)
                 }.apply { contentDescription = "Mark my attendance" }) else null,
+            // The lecturer's QR code, read in the app (ScanActivity): one scan marks the second account too.
+            if (signedIn) row(ui, "Scan attendance QR", second?.let { "One scan marks you and ${it.ifBlank { "your second account" }}" }
+                ?: "Marks you with the lecturer's code", chevron(ui)) { Haptics.tick(page); context.startActivity(ScanActivity.intent(context)) } else null,
+            if (signedIn) secondAccount(h, context, second) else null,
             if (signedIn) row(ui, "Attendance log", end = chosen(ui, value(ui, AttendanceLogPage.short(context)))) { openLog() } else null,
         ))
 
@@ -185,6 +191,25 @@ object SettingsSheet {
                 putParcelable(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, preview)
             }, null)
         }
+    }
+
+    /**
+     * The second account's row ([SecondAccount]): another SiswaMail, signed in only to be marked when the user
+     * scans a QR code. Add opens its sign-in; Remove signs it out on this phone, once asked.
+     */
+    private fun secondAccount(h: SpectrumHost, context: Context, name: String?): View {
+        val ui = h.ui
+        if (name == null) return row(ui, "Second account", "Marked with you when you scan", button(ui, "Add") {
+                context.startActivity(android.content.Intent(context, SecondSignInActivity::class.java))
+            })
+        lateinit var remove: View
+        remove = button(ui, "Remove") {
+            lateinit var close: (then: (() -> Unit)?) -> Unit
+            val card = ConfirmDialog.card(ui, "Remove the second account?", "It's signed out on this phone. Adding it again takes its SiswaMail sign-in.", "Remove",
+                onCancel = { close(null) }, onConfirm = { close { SecondAccount.forget(context); h.redraw() } })
+            close = ConfirmDialog.present(ui, card, from = Motion.onScreen(remove))
+        }
+        return row(ui, name.ifBlank { "Second account" }, "Second account · marked when you scan", remove)
     }
 
     private fun button(ui: Ui, text: String, onClick: () -> Unit) = ui.text(text, 14f, ui.p.accentText, ui.f.bodySemi).apply {

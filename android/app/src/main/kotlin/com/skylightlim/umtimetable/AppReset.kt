@@ -10,11 +10,12 @@ import java.io.File
 /**
  * Sign out: everything the app keeps on the phone goes, and it starts again as if just installed.
  * That's the Spectrum sign-in and its data, the timetable, the plans, the settings, and the web pages' cookies,
- * storage and cache (so TimeEdit, MAYA and Microsoft are signed out too). Files the user saved to
+ * storage and cache (so TimeEdit, MAYA and Microsoft are signed out too), and the second account ([SecondAccount]). Files the user saved to
  * Downloads are theirs and stay. Runs on the main thread (the web cache needs a WebView).
  */
 object AppReset {
     fun run(c: Context) {
+        SecondAccount.forget(c)
         SpectrumSyncJob.cancel(c)
         SpectrumStore.signOut(c)
         SecureStore.clear(c)
