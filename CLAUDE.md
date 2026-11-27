@@ -55,7 +55,7 @@ They often have the app open, or are on a video call shown in picture-in-picture
   - `DebugRenderReceiver` draws a page to `cache/render/<view>.png` (`<view>-dark.png` with `--ez dark true`) with nothing on screen. Views: day,
     week, due, files, sheet, settings, signout, signin, webbar, plan, pinmenu, tabicons, duel,
     duelloop, scene, icon (the launcher icon with the phone's mask), scan (the attendance QR scanner over
-    a stand-in camera, `--es state aim|working|done|trouble|camera|half|out`, `--es second NAME`). Options
+    a stand-in camera, `--es state aim|working|done|trouble|camera|half|out`, `--es others 'NAME|NAME'`). Options
     are in its KDoc. A still can't show motion: frame sheets (scene, duel, duelloop, tabicons) and poses
     (`--ef hopAt`, `--ei boxDay/boxAt`, `--ei weekShift`) stand in, and the report says what still needs a
     try by hand.
@@ -66,8 +66,8 @@ They often have the app open, or are on a video call shown in picture-in-picture
     benchmark build took: Settings 6.6 ms, Due 4.8, Files 4.7, Day 2.8, Week 0.8, a week swipe 0.9,
     Courses with every fold open 29.
   - `DebugSpectrumReceiver`: sync, attendance and TimeEdit checks, fake sign-in, raw Moodle calls (see
-    its KDoc). Delete any raw dumps afterwards. `--es second warm` opens the second account's hidden page and
-    logs its states (`debug: second state`); `--es second forget` is Settings' Remove.
+    its KDoc). Delete any raw dumps afterwards. `--es account warm [--es slot third]` opens an other account's
+    hidden page and logs its states (`debug: account … state`); `--es account forget` is Settings' Remove.
 - Auto attendance logs every step to a file any build writes and adb reads without `run-as` (any
   student's phone, plugged in): `adb shell cat /sdcard/Android/data/com.skylightlim.umtimetable/files/attendance-log.txt`.
   `DebugSpectrumReceiver --es automark alarm --ei cmid N` tries the real path (an exact alarm starts
@@ -118,15 +118,16 @@ To release a new version of the app, once the user asks:
   and the session's, and marks with the code's link; the log's `"qr"` says what it found. A rotating code
   is no picture: its session shows a password box instead of the Submit link, which the script doesn't
   fill in (it says notopen).
-- The attendance QR scanner (`ScanActivity`) can also mark a second account (`SecondAccount`), which the
-  user asked to be signed in for that only: never sync it or read its Spectrum (all the app keeps is its
-  name, from the page footer's "You are logged in as"). WebView keeps one cookie store per process, so its
-  sign-in page and hidden page run in the `:second` process, which `WebView.setDataDirectorySuffix` gives
-  its own folders (`app_webview_second`, `cache/webview_second`). Everything there calls
-  `SecondAccount.intoProcess()` before making a WebView; without it Android stops the app (two processes
-  on one WebView folder). A bound service comes back when its process is killed: `SecondAccount.forget`
-  ends the process only while nothing holds it (the scanner is closed). A background app's processes are
-  frozen, so a debug broadcast's timers in them run late.
+- The attendance QR scanner (`ScanActivity`) also marks the other accounts added in Settings
+  (`OtherAccounts`), which the user asked to be signed in for that only: never sync them or read their
+  Spectrum (all the app keeps is each name, from the page footer's "You are logged in as"). WebView keeps
+  one cookie store per process, so each account's sign-in page and hidden page run in a process of its own,
+  one of five slots the manifest names (`:second` … `:sixth`; Android can't start a process it doesn't
+  name), which `WebView.setDataDirectorySuffix` gives its own folders (`app_webview_<slot>`,
+  `cache/webview_<slot>`). Everything there calls `OtherAccounts.intoProcess(slot)` before making a
+  WebView; without it Android stops the app (two processes on one WebView folder). A bound service comes
+  back when its process is killed: `OtherAccounts.forget` ends the process only while nothing holds it (the
+  scanner is closed). A background app's processes are frozen, so a debug broadcast's timers run late.
 - TimeEdit: native `HttpURLConnection` with WebView cookies gets HTTP 412, so lookups run in the
   page (`assets/timeedit-lookup.js` over a WebMessagePort). MAYA has no single sign-on: the user signs
   in themselves, then the app reads the page.

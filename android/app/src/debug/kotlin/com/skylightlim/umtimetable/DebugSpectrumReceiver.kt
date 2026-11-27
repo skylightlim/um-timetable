@@ -23,7 +23,7 @@ import kotlin.concurrent.thread
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es haptic tick|back|cross|uncross
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es fake signin
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es mayaSite http://localhost:8765/
- *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es second warm [--es link URL]|forget
+ *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es account warm|forget [--es slot third] [--es link URL]
  */
 class DebugSpectrumReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -37,27 +37,31 @@ class DebugSpectrumReceiver : BroadcastReceiver() {
             Log.i("UMTimetable", "debug: names ${Timetable.load(c).courses.joinToString { "${it.code}=${it.name}" }}")
             return
         }
-        // --es second warm: the second account's page (SecondAccountService, its own process) opened as the scanner
-        // opens it, each state it reports logged ("debug: second state …"), then let go after 40 s; with --es link URL,
-        // that link marked there too ("debug: second answer …"), let go after 100 s. --es second forget: SecondAccount.forget, as Remove.
-        when (intent.getStringExtra("second")) {
+        // --es account warm [--es slot third]: an other account's page (AccountService, in its slot's process; "second" if
+        // no slot is given) opened as the scanner opens it, each state it reports logged ("debug: account state …"), then
+        // let go after 40 s; with --es link URL, that link marked there too ("debug: account answer …"), let go after 100 s.
+        // --es account forget [--es slot third]: OtherAccounts.forget, as Remove.
+        val slot = OtherAccounts.SLOTS.firstOrNull { it.word == (intent.getStringExtra("slot") ?: "second") }
+        when (intent.getStringExtra("account")) {
             "warm" -> {
-                lateinit var link: SecondAccountLink
+                slot ?: return
+                lateinit var link: AccountLink
                 var sent = false
-                link = SecondAccountLink(c) { state ->
-                    Log.i("UMTimetable", "debug: second state $state")
+                link = AccountLink(c, slot) { state ->
+                    Log.i("UMTimetable", "debug: account ${slot.word} state $state")
                     if (!sent && state != "loading") intent.getStringExtra("link")?.let { url ->
                         sent = true
-                        link.mark(url) { Log.i("UMTimetable", "debug: second answer $it") }
+                        link.mark(url) { Log.i("UMTimetable", "debug: account ${slot.word} answer $it") }
                     }
                 }
-                Log.i("UMTimetable", "debug: second bind ${link.bind()}")
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ link.unbind(); Log.i("UMTimetable", "debug: second unbound") }, if (intent.hasExtra("link")) 100_000 else 40_000)
+                Log.i("UMTimetable", "debug: account ${slot.word} bind ${link.bind()}")
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ link.unbind(); Log.i("UMTimetable", "debug: account ${slot.word} unbound") }, if (intent.hasExtra("link")) 100_000 else 40_000)
                 return
             }
             "forget" -> {
-                SecondAccount.forget(c)
-                Log.i("UMTimetable", "debug: second forgotten; name ${SecondAccount.name(c)}")
+                slot ?: return
+                OtherAccounts.forget(c, slot)
+                Log.i("UMTimetable", "debug: account ${slot.word} forgotten; name ${OtherAccounts.name(c, slot)}")
                 return
             }
         }

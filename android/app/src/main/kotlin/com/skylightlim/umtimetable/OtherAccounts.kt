@@ -26,76 +26,109 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * A second SiswaMail account, signed in only so that one scan of the lecturer's QR code ([ScanActivity])
- * marks it as well as the user. The app never syncs it or reads its Spectrum: no token, no courses, no
- * notifications, no auto attendance. All it keeps of it is the name Spectrum's page shows once signed in,
- * so Settings and the scanner can say who it is.
+ * Other SiswaMail accounts, signed in only so that one scan of the lecturer's QR code ([ScanActivity])
+ * marks them as well as the user. The app never syncs them or reads their Spectrum: no token, no courses,
+ * no notifications, no auto attendance. All it keeps of each is the name Spectrum's page shows once signed
+ * in, so Settings and the scanner can say who it is.
  *
- * Its web pages run in a process of their own (":second": [SecondSignInActivity] and [SecondAccountService]),
- * where WebView keeps a folder of its own ([SUFFIX]): its cookies, and so its Spectrum and Microsoft
- * sign-ins, never mix with the user's, which stay in the app's main process.
+ * WebView keeps one cookie store per process, so each account's web pages run in a process of its own, a
+ * [Slot] ("second" … "sixth"): its sign-in ([AccountSignInActivity]) and its hidden page ([AccountService])
+ * there, in a WebView folder of its own, so its Spectrum and Microsoft sign-ins never mix with the user's
+ * (in the app's main process) or each other's. Android only runs the processes the manifest names, so
+ * there are [SLOTS] of them, one per account at most.
  */
-object SecondAccount {
-    /** The second process's WebView folders: app_webview_second, and its cache in cache/webview_second. */
-    const val SUFFIX = "second"
-    private const val FILE = "second-account.json"
-
-    private fun file(c: Context) = File(c.filesDir, FILE)
-
-    /** Whether one is signed in. */
-    fun signedIn(c: Context) = file(c).exists()
-
-    /** Its name as Spectrum shows it ("" when the page didn't say); null with none signed in. */
-    fun name(c: Context): String? = runCatching { JSONObject(file(c).readText()).optString("name") }.getOrNull()
-
-    /** Second process: signed in as [name]. */
-    internal fun save(c: Context, name: String) =
-        file(c).writeText(JSONObject().put("name", name).put("since", System.currentTimeMillis()).toString())
-
-    private var inProcess = false
-
+object OtherAccounts {
     /**
-     * Run first by everything in the second process, before it makes any WebView: its pages get their own
-     * folder. Without it, they'd take the main process's and Android would stop the app.
+     * Where one account lives: the process ":[word]", WebView's folders app_webview_[word] and
+     * cache/webview_[word], its name in files/[word]-account.json; its sign-in screen and hidden page.
+     * ("second" is the one there was when there could be only one, 27 Nov 2026.)
      */
-    @Synchronized
-    fun intoProcess() {
-        if (inProcess) return
-        inProcess = true
-        WebView.setDataDirectorySuffix(SUFFIX)
+    class Slot(val word: String, val service: Class<out AccountService>, val signIn: Class<out AccountSignInActivity>) {
+        val file get() = "$word-account.json"
     }
 
+    val SLOTS = listOf(
+        Slot("second", SecondAccountService::class.java, SecondSignInActivity::class.java),
+        Slot("third", ThirdAccountService::class.java, ThirdSignInActivity::class.java),
+        Slot("fourth", FourthAccountService::class.java, FourthSignInActivity::class.java),
+        Slot("fifth", FifthAccountService::class.java, FifthSignInActivity::class.java),
+        Slot("sixth", SixthAccountService::class.java, SixthSignInActivity::class.java),
+    )
+
+    /** [slot]'s name as Spectrum shows it ("" when the page didn't say); null with no account there. */
+    fun name(c: Context, slot: Slot): String? = runCatching { JSONObject(File(c.filesDir, slot.file).readText()).optString("name") }.getOrNull()
+
+    /** The accounts signed in, in the order they were added to their slots, with their names. */
+    fun all(c: Context): List<Pair<Slot, String>> = SLOTS.mapNotNull { s -> name(c, s)?.let { s to it } }
+
+    /** A slot with no account, for one more; null when they're all taken. */
+    fun free(c: Context): Slot? = SLOTS.firstOrNull { !File(c.filesDir, it.file).exists() }
+
+    /** Account process: signed in as [name]. */
+    internal fun save(c: Context, slot: Slot, name: String) =
+        File(c.filesDir, slot.file).writeText(JSONObject().put("name", name).put("since", System.currentTimeMillis()).toString())
+
+    private var inProcess: String? = null
+
     /**
-     * Signed out on this phone, from the main process (Settings' Remove, or the user's own Sign out): the second
-     * process ends if it's running, then the account's name, cookies, storage and cache go.
+     * Run first by everything in an account's process, before it makes any WebView: its pages get the
+     * slot's own folder. Without it, they'd take the main process's and Android would stop the app.
      */
-    fun forget(c: Context) {
-        val process = "${c.packageName}:$SUFFIX"
-        c.getSystemService(ActivityManager::class.java).runningAppProcesses
-            ?.filter { it.processName == process }?.forEach { Process.killProcess(it.pid) }
-        file(c).delete()
-        File(c.dataDir, "app_webview_$SUFFIX").deleteRecursively()
-        File(c.cacheDir, "webview_$SUFFIX").deleteRecursively()
+    @Synchronized
+    fun intoProcess(word: String) {
+        if (inProcess != null) return
+        inProcess = word
+        WebView.setDataDirectorySuffix(word)
+    }
+
+    /** [slot]'s process, if it's running. */
+    private fun running(c: Context, slot: Slot) =
+        c.getSystemService(ActivityManager::class.java).runningAppProcesses?.filter { it.processName == "${c.packageName}:${slot.word}" }.orEmpty()
+
+    /**
+     * [slot]'s account signed out on this phone, from the main process (Settings' Remove, or the user's own
+     * Sign out): its process ends if it's running, then its name, cookies, storage and cache go.
+     */
+    fun forget(c: Context, slot: Slot) {
+        running(c, slot).forEach { Process.killProcess(it.pid) }
+        File(c.filesDir, slot.file).delete()
+        File(c.dataDir, "app_webview_${slot.word}").deleteRecursively()
+        File(c.cacheDir, "webview_${slot.word}").deleteRecursively()
+    }
+
+    fun forgetAll(c: Context) = SLOTS.forEach { forget(c, it) }
+
+    /**
+     * Opens the sign-in for one more account, in a free slot: started clean, so a sign-in given up there
+     * before leaves nothing behind (unless its process is still up). False when every slot is taken.
+     */
+    fun add(c: Context): Boolean {
+        val slot = free(c) ?: return false
+        if (running(c, slot).isEmpty()) forget(c, slot)
+        c.startActivity(Intent(c, slot.signIn))
+        return true
     }
 }
 
 /**
- * Signs in the second account ([SecondAccount]), in the second process: Spectrum's own sign-in, through
- * Microsoft, in a page with the second account's cookies only. Once Spectrum's page is past the sign-in,
+ * Signs in one of the other accounts ([OtherAccounts]), in its slot's process: Spectrum's own sign-in,
+ * through Microsoft, in a page with that account's cookies only. Once Spectrum's page is past the sign-in,
  * its footer ("You are logged in as …", Moodle's logininfo) gives the account's name: nothing else is read.
+ * Each slot has its own screen (below), as each runs in its own process.
  */
-class SecondSignInActivity : WebScreen() {
+abstract class AccountSignInActivity(private val word: String) : WebScreen() {
     private var done = false
     private val main = Handler(Looper.getMainLooper())
+    private val slot get() = OtherAccounts.SLOTS.first { it.word == word }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        SecondAccount.intoProcess()
+        OtherAccounts.intoProcess(word)
         super.onCreate(savedInstanceState)
         setUp(
-            "Second account", "Sign in", "Cancel",
+            "Another account", "Sign in", "Cancel",
             "Sign in with the other SiswaMail. It's only marked when you scan a QR code: the app doesn't sync or read its Spectrum. At \"Stay signed in?\" choose Yes.",
         )
-        web.loadUrl(SecondAccountService.PAGE)
+        web.loadUrl(AccountService.PAGE)
     }
 
     override fun onDestroy() {
@@ -110,11 +143,11 @@ class SecondSignInActivity : WebScreen() {
         done = true
         web.evaluateJavascript(NAME) { raw ->
             val name = runCatching { JSONArray("[$raw]").optString(0) }.getOrDefault("").replace(Regex("\\s+"), " ").trim().take(80)
-            SecondAccount.save(this, name)
+            OtherAccounts.save(this, slot, name)
             CookieManager.getInstance().flush()
             web.visibility = View.INVISIBLE
             title.text = "Signed in"
-            status.text = "${name.ifEmpty { "The second account" }} is marked with you when you scan."
+            status.text = "${name.ifEmpty { "This account" }} is marked with you when you scan."
             main.postDelayed({
                 setResult(RESULT_OK)
                 finish()
@@ -128,15 +161,21 @@ class SecondSignInActivity : WebScreen() {
     }
 }
 
+class SecondSignInActivity : AccountSignInActivity("second")
+class ThirdSignInActivity : AccountSignInActivity("third")
+class FourthSignInActivity : AccountSignInActivity("fourth")
+class FifthSignInActivity : AccountSignInActivity("fifth")
+class SixthSignInActivity : AccountSignInActivity("sixth")
+
 /**
- * The second account's hidden Spectrum page, in the second process, for the scanner in the main one
- * ([SecondAccountLink]). Bound, it opens a small Spectrum page with the second account's sign-in (Microsoft
- * signs it in again when Spectrum's session has run out), so a scanned code's link is one request away; then
- * it marks with each link sent, by the same script as the user's ([AutoAttendance.ask]). It tells the scanner
- * how the page is: "loading", "ready", or why not, "signedout" (Microsoft wants the account's owner) or
- * "unreachable". One link at a time: a newer one waiting replaces an older.
+ * One account's hidden Spectrum page, in its slot's process, for the scanner in the main one ([AccountLink]).
+ * Bound, it opens a small Spectrum page with that account's sign-in (Microsoft signs it in again when
+ * Spectrum's session has run out), so a scanned code's link is one request away; then it marks with each
+ * link sent, by the same script as the user's ([AutoAttendance.ask]). It tells the scanner how the page is:
+ * "loading", "ready", or why not, "signedout" (Microsoft wants the account's owner) or "unreachable". One
+ * link at a time: a newer one waiting replaces an older. Each slot has its own (below).
  */
-class SecondAccountService : Service() {
+abstract class AccountService(private val word: String) : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { m -> take(m); true })
     private var web: WebView? = null
@@ -152,7 +191,7 @@ class SecondAccountService : Service() {
     private var asking = false
 
     override fun onCreate() {
-        SecondAccount.intoProcess()
+        OtherAccounts.intoProcess(word)
         super.onCreate()
     }
 
@@ -270,13 +309,19 @@ class SecondAccountService : Service() {
     }
 }
 
+class SecondAccountService : AccountService("second")
+class ThirdAccountService : AccountService("third")
+class FourthAccountService : AccountService("fourth")
+class FifthAccountService : AccountService("fifth")
+class SixthAccountService : AccountService("sixth")
+
 /**
- * The scanner's line to the second account's page ([SecondAccountService]), bound while the scanner is open.
- * [onState] hears how that page is ("loading", "ready", "signedout", "unreachable"); [mark] sends a code's link
- * and hands Spectrum's answer back, on the main thread. The process ending says "unreachable", and Android
- * starts it again.
+ * The scanner's line to one account's page ([AccountService] in [slot]'s process), bound while the scanner is
+ * open. [onState] hears how that page is ("loading", "ready", "signedout", "unreachable"); [mark] sends a code's
+ * link and hands Spectrum's answer back, on the main thread. The process ending says "unreachable", and
+ * Android starts it again.
  */
-class SecondAccountLink(private val context: Context, private val onState: (String) -> Unit) {
+class AccountLink(private val context: Context, val slot: OtherAccounts.Slot, private val onState: (String) -> Unit) {
     private var service: Messenger? = null
     private var asks = 0
     /** The answer awaited: its ask's number and who gets it. */
@@ -285,10 +330,10 @@ class SecondAccountLink(private val context: Context, private val onState: (Stri
     private var queued: String? = null
     private val incoming = Messenger(Handler(Looper.getMainLooper()) { m ->
         when (m.what) {
-            SecondAccountService.STATE -> onState(m.data?.getString(SecondAccountService.KEY) ?: "loading")
-            SecondAccountService.ANSWER -> pending?.takeIf { it.first == m.arg1 }?.let { (_, done) ->
+            AccountService.STATE -> onState(m.data?.getString(AccountService.KEY) ?: "loading")
+            AccountService.ANSWER -> pending?.takeIf { it.first == m.arg1 }?.let { (_, done) ->
                 pending = null
-                done(runCatching { JSONObject(m.data?.getString(SecondAccountService.KEY) ?: "") }.getOrElse { JSONObject().put("error", "failed").put("detail", "unreadable answer") })
+                done(runCatching { JSONObject(m.data?.getString(AccountService.KEY) ?: "") }.getOrElse { JSONObject().put("error", "failed").put("detail", "unreadable answer") })
             }
         }
         true
@@ -296,8 +341,8 @@ class SecondAccountLink(private val context: Context, private val onState: (Stri
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             service = Messenger(binder)
-            post(SecondAccountService.WARM, null)
-            queued?.let { queued = null; post(SecondAccountService.MARK, it) }
+            post(AccountService.WARM, null)
+            queued?.let { queued = null; post(AccountService.MARK, it) }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -305,12 +350,12 @@ class SecondAccountLink(private val context: Context, private val onState: (Stri
             onState("unreachable")
             pending?.let { (_, done) ->
                 pending = null
-                done(JSONObject().put("error", "unreachable").put("detail", "the second account's page closed"))
+                done(JSONObject().put("error", "unreachable").put("detail", "the account's page closed"))
             }
         }
     }
 
-    fun bind() = context.bindService(Intent(context, SecondAccountService::class.java), connection, Context.BIND_AUTO_CREATE)
+    fun bind() = context.bindService(Intent(context, slot.service), connection, Context.BIND_AUTO_CREATE)
 
     fun unbind() {
         pending = null
@@ -318,12 +363,12 @@ class SecondAccountLink(private val context: Context, private val onState: (Stri
     }
 
     /** Opens the page again (after the account signed in again), and says how it is. */
-    fun warm() = post(SecondAccountService.WARM, null)
+    fun warm() = post(AccountService.WARM, null)
 
-    /** Marks the second account with [link]; [done] gets Spectrum's answer. A newer [mark] drops an older one's answer. */
+    /** Marks the account with [link]; [done] gets Spectrum's answer. A newer [mark] drops an older one's answer. */
     fun mark(link: String, done: (JSONObject) -> Unit) {
         pending = ++asks to done
-        if (service == null) queued = link else post(SecondAccountService.MARK, link)
+        if (service == null) queued = link else post(AccountService.MARK, link)
     }
 
     private fun post(what: Int, link: String?) {
@@ -331,7 +376,7 @@ class SecondAccountLink(private val context: Context, private val onState: (Stri
         runCatching {
             to.send(Message.obtain(null, what, asks, 0).apply {
                 replyTo = incoming
-                if (link != null) data = Bundle().apply { putString(SecondAccountService.LINK, link) }
+                if (link != null) data = Bundle().apply { putString(AccountService.LINK, link) }
             })
         }
     }

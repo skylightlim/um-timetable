@@ -63,15 +63,15 @@ import kotlin.math.min
 
 /**
  * The attendance QR scanner: the camera, and the lecturer's code marks the user on Spectrum with the app's
- * own sign-in, no camera app or browser in between; with a second account signed in ([SecondAccount]), the
- * same scan marks it too. Opened from Settings, or from auto attendance's "Couldn't mark" notification for a
+ * own sign-in, no camera app or browser in between; with other accounts signed in ([OtherAccounts]), the
+ * same scan marks them too. Opened from Settings, or from auto attendance's "Couldn't mark" notification for a
  * class ([AutoAttendance]): then it names the class and why, and keeps the class's attendance page a button away.
  *
  * A rotating code lasts about 15 seconds, so Spectrum is opened ahead: while the user aims, a hidden page
  * signs in (Microsoft again, if Spectrum's session ran out), and a code read goes straight to
  * assets/attendance-mark.js there, which opens the code's link ([AttendanceCode.link]) the way the browser
- * would. The second account's page is opened ahead the same way, in its own process ([SecondAccountLink]),
- * and gets the same link at the same moment. A code that expired on the way is shrugged off: the next one is
+ * would. Each other account's page is opened ahead the same way, in its own process ([AccountLink]), and
+ * gets the same link at the same moment. A code that expired on the way is shrugged off: the next one is
  * read by itself, for whoever isn't marked yet. Frames are read with [QrDecoder]; a pinch zooms in on a
  * screen across the hall. Each try goes to [AttendanceLog] (the session, never the code's password).
  */
@@ -115,22 +115,23 @@ class ScanActivity : Activity() {
     private var frames = 0 // read thread
 
     /**
-     * Who a scan marks: the user, and the second account ([second]) when one is signed in. Each is [marked]
-     * once Spectrum says so; in a scan's round, [asked] and then [answer].
+     * Who a scan marks: the user, and each other account signed in ([others], with its [link] to its page).
+     * Each is [marked] once Spectrum says so; in a scan's round, [asked] and then [answer].
      */
-    private class Account(val second: Boolean, var name: String?) {
+    private class Account(val link: AccountLink?, var name: String?) {
+        /** One of the other accounts ([OtherAccounts]), not the user. */
+        val other get() = link != null
         var marked: JSONObject? = null
         var asked = false
         var answer: JSONObject? = null
-        /** The second account's page, as [SecondAccountLink] says: "loading", "ready", "signedout", "unreachable". */
+        /** An other account's page, as its [AccountLink] says: "loading", "ready", "signedout", "unreachable". */
         var state = "loading"
     }
-    private val you = Account(second = false, name = null)
-    private var second: Account? = null
-    private val accounts get() = listOfNotNull(you, second)
-    private var link: SecondAccountLink? = null
-    /** Gone to sign the second account in again: back here, its page opens again. */
-    private var secondSigningIn = false
+    private val you = Account(link = null, name = null)
+    private var others = listOf<Account>()
+    private val accounts get() = listOf(you) + others
+    /** Gone to sign this account in again: back here, its page opens again. */
+    private var signingIn: Account? = null
 
     // The user's Spectrum, open in a page nobody sees.
     private var web: WebView? = null
@@ -203,11 +204,13 @@ class ScanActivity : Activity() {
         }
         presser = Motion.Presser(root)
         setContentView(root)
-        // The second account's page opens in its own process while the user aims.
-        SecondAccount.name(this)?.let { name ->
-            second = Account(second = true, name = name.ifBlank { null })
-            link = SecondAccountLink(this, ::secondState).also { it.bind() }
+        // Each other account's page opens in its own process while the user aims.
+        others = OtherAccounts.all(this).map { (slot, name) ->
+            lateinit var a: Account
+            a = Account(AccountLink(this, slot) { state -> otherState(a, state) }, name.ifBlank { null })
+            a
         }
+        others.forEach { it.link?.bind() }
         screen.enter()
         aim()
         warm()
@@ -219,13 +222,13 @@ class ScanActivity : Activity() {
         resumed = true
         // Back from signing in on Spectrum's page: open it again here.
         if (pageTrouble == "signedout") warm()
-        // Back from signing the second account in: its page opens again, under the name it signed in with.
-        if (secondSigningIn) {
-            secondSigningIn = false
-            second?.let { s ->
-                s.name = SecondAccount.name(this)?.ifBlank { null }
-                s.state = "loading"
-                link?.warm()
+        // Back from signing an account in again: its page opens again, under the name it signed in with.
+        signingIn?.let { a ->
+            signingIn = null
+            a.link?.let { link ->
+                a.name = OtherAccounts.name(this, link.slot)?.ifBlank { null } ?: a.name
+                a.state = "loading"
+                link.warm()
             }
             if (aiming) aim()
         }
@@ -244,8 +247,7 @@ class ScanActivity : Activity() {
         main.removeCallbacksAndMessages(null)
         web?.destroy()
         web = null
-        link?.unbind()
-        link = null
+        others.forEach { it.link?.unbind() }
         cameraHandler.post { cameraThread.quitSafely() }
         readThread.quitSafely()
         super.onDestroy()
@@ -266,29 +268,42 @@ class ScanActivity : Activity() {
 
     // --- who's who ------------------------------------------------------------------------------
 
-    /** [a] in a sentence: "you", or the second account's name ("your second account" if Spectrum didn't say it). */
-    private fun who(a: Account) = if (!a.second) "you" else a.name ?: "your second account"
+    /** [a] in a sentence: "you", or an other account's name ("your third account" if Spectrum didn't say it). */
+    private fun who(a: Account) = a.link?.let { a.name ?: "your ${it.slot.word} account" } ?: "you"
 
     /** The same at a sentence's start. */
     private fun whoAtStart(a: Account) = who(a).replaceFirstChar { it.uppercase() }
 
-    /** "you", "you and Aina Binti Rahman". */
-    private fun whoAll(list: List<Account>) = list.joinToString(" and ") { who(it) }
+    /** "you", "you and Aina Binti Rahman", "you, Aina Binti Rahman and Tan Wei Ming". */
+    private fun whoAll(list: List<Account>): String {
+        val names = list.map(::who)
+        return if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString(", ") + " and " + names.last()
+    }
+
+    /** [whoAll] short enough for a title: "you and Aina Binti Rahman", but past two, "you and 2 others" or "3 accounts". */
+    private fun whoFew(list: List<Account>) = when {
+        list.size <= 2 -> whoAll(list)
+        you in list -> "you and ${list.size - 1} others"
+        else -> "${list.size} accounts"
+    }
+
+    /** For the log: "you", "the third account" (never a name). */
+    private fun logged(a: Account) = a.link?.let { "the ${it.slot.word} account" } ?: "you"
 
     // --- what the screen says ----------------------------------------------------------------
 
     /**
      * Aiming: only the camera and the pulsing frame, no words, as in Google's code scanner. A card comes up
-     * only with something to do: the second account to sign in again (said before a scan finds out), or, from
-     * auto attendance's notification, why it couldn't mark the class and its page a button away.
+     * only with something to do: an other account to sign in again (said before a scan finds out, one at a
+     * time), or, from auto attendance's notification, why it couldn't mark the class and its page a button away.
      */
     private fun aim() {
         if (done) return
         blocked = false
         aiming = true
-        val secondOut = second?.takeIf { it.marked == null && it.state == "signedout" }
+        val out = signedOut().firstOrNull()
         when {
-            secondOut != null -> screen.show(ScanScreen.Mood.AIM, "", "${whoAtStart(secondOut)} needs to sign in again before a scan marks them.", "Sign in again" to { signInSecond() }, quiet = true)
+            out != null -> screen.show(ScanScreen.Mood.AIM, "", "${whoAtStart(out)} needs to sign in again before a scan marks them.", "Sign in again" to { signInAgain(out) }, quiet = true)
             pageUrl != null && you.marked == null -> screen.show(ScanScreen.Mood.AIM, "", why ?: "", "Open in Spectrum" to { openSpectrum(pageUrl!!) }, quiet = true)
             else -> screen.clear()
         }
@@ -317,16 +332,20 @@ class ScanActivity : Activity() {
 
     private fun openSpectrum(url: String) = startActivity(Intent(this, SpectrumWebActivity::class.java).putExtra(SpectrumWebActivity.EXTRA_URL, url))
 
-    private fun signInSecond() {
-        secondSigningIn = true
-        startActivity(Intent(this, SecondSignInActivity::class.java))
+    /** The other accounts not marked yet that Microsoft wants signed in again: a code can't mark them. */
+    private fun signedOut() = others.filter { it.marked == null && it.state == "signedout" }
+
+    /** Signs [a] in again, on its own sign-in screen (its slot's process). */
+    private fun signInAgain(a: Account) {
+        val slot = a.link?.slot ?: return
+        signingIn = a
+        startActivity(Intent(this, slot.signIn))
     }
 
-    /** How the second account's page is now: said on the aiming screen when it has to sign in again. */
-    private fun secondState(state: String) {
-        val s = second ?: return
-        val was = s.state
-        s.state = state
+    /** How [a]'s page is now: said on the aiming screen when it has to sign in again. */
+    private fun otherState(a: Account, state: String) {
+        val was = a.state
+        a.state = state
         if (aiming && !busy && (state == "signedout") != (was == "signedout")) aim()
     }
 
@@ -340,17 +359,17 @@ class ScanActivity : Activity() {
         answeredAt[text] = now
         if (code == null) return brief("Not an attendance code", "That QR code isn't for a Spectrum attendance session. Point at the one your lecturer shows.")
         val read = Read(text, code)
-        // A second account Microsoft wants signed in again can't be marked by a code: it's left out (the screen says so).
-        val targets = accounts.filter { it.marked == null && !(it.second && it.state == "signedout") }
+        // An other account Microsoft wants signed in again can't be marked by a code: it's left out (the screen says so).
+        val targets = accounts.filter { it.marked == null && it !in signedOut() }
         if (targets.isEmpty()) return aim()
         busy = true
         reading = false
         aiming = false
         main.removeCallbacks(backToAim)
         Haptics.tick(screen.view)
-        screen.show(ScanScreen.Mood.WORKING, "Marking ${whoAll(targets)}", "Sending the code to Spectrum…", null)
+        screen.show(ScanScreen.Mood.WORKING, "Marking ${whoFew(targets)}", "Sending the code to Spectrum…", null)
         AttendanceLog.add(this, "scan: session ${code.sessid}${if (code.qrpass != null) " (the code carries a password)" else ""}${what?.let { ", for $it" } ?: ""}" +
-            "${if (second != null) ", marking " + targets.joinToString(" and ") { if (it.second) "the second account" else "you" } else ""}; ${AutoAttendance.conditions(this)}")
+            "${if (others.isNotEmpty()) ", marking " + targets.joinToString(", ") { logged(it) } else ""}; ${AutoAttendance.conditions(this)}")
         val r = ++round
         for (a in accounts) {
             a.asked = a in targets
@@ -360,9 +379,9 @@ class ScanActivity : Activity() {
             waiting = read
             if (pageReady) send() else if (pageTrouble != null) warm()
         }
-        second?.takeIf { it.asked }?.let { s ->
-            main.postDelayed({ if (r == round) answered(s, read, JSONObject().put("error", "unreachable").put("detail", "no answer in time")) }, SECOND_WITHIN)
-            link?.mark(read.code.link()) { answer -> if (r == round) answered(s, read, answer) }
+        for (a in others.filter { it.asked }) {
+            main.postDelayed({ if (r == round) answered(a, read, JSONObject().put("error", "unreachable").put("detail", "no answer in time")) }, OTHER_WITHIN)
+            a.link?.mark(read.code.link()) { answer -> if (r == round) answered(a, read, answer) }
         }
     }
 
@@ -380,12 +399,12 @@ class ScanActivity : Activity() {
     private fun answered(a: Account, read: Read, answer: JSONObject) {
         if (!a.asked || a.answer != null) return // late, or a second answer
         a.answer = answer
-        AttendanceLog.add(this, "scan: session ${read.code.sessid}${if (a.second) ", the second account" else ""}: $answer")
+        AttendanceLog.add(this, "scan: session ${read.code.sessid}${if (a.other) ", ${logged(a)}" else ""}: $answer")
         if (answer.optBoolean("ok")) a.marked = answer
         val waitingFor = accounts.filter { it.asked && it.answer == null }
         if (waitingFor.isNotEmpty()) {
             // One has answered: said while the other's still going.
-            if (a.marked != null) screen.show(ScanScreen.Mood.WORKING, "Marking ${whoAll(waitingFor)}", "Marked ${who(a)}. Sending the code to Spectrum for ${whoAll(waitingFor)}…", null)
+            if (a.marked != null) screen.show(ScanScreen.Mood.WORKING, "Marking ${whoFew(waitingFor)}", "Marked ${who(a)}. Sending the code to Spectrum for ${whoAll(waitingFor)}…", null)
             return
         }
         busy = false
@@ -397,27 +416,29 @@ class ScanActivity : Activity() {
 
     /**
      * Why the round didn't mark everyone, said for whoever's left, with a way on when there is one. Left out of
-     * the round (a second account to sign in again first), it's said after the others.
+     * the round (an other account to sign in again first), it's said after the rest.
      */
     private fun settle(read: Read) {
         val left = accounts.filter { it.marked == null }
         val tried = left.filter { it.asked }
         val skipped = left.filter { !it.asked }
         val marked = accounts.filter { it.marked != null }
-        val later = skipped.joinToString(" ") { "${whoAtStart(it)} needs to sign in again before a scan marks them." }
-        val secondOut = left.any { it.second && (!it.asked || it.answer?.optString("error") == "signedout") }
-        // Everyone asked is marked: only the one to sign in first is left.
-        if (tried.isEmpty()) return brief("Marked ${whoAll(marked)}", later, if (secondOut) "Sign in again" to { signInSecond() } else null, ScanScreen.Mood.AIM)
+        val later = if (skipped.isEmpty()) "" else "${whoAll(skipped).replaceFirstChar { it.uppercase() }} ${if (skipped.size == 1) "needs" else "need"} to sign in again before a scan marks them."
+        // The first other account to sign in again, for the button.
+        val out = left.firstOrNull { it.other && (!it.asked || it.answer?.optString("error") == "signedout") }
+        val signInOut = out?.let { a -> "Sign in again" to { signInAgain(a) } }
+        // Everyone asked is marked: only those to sign in first are left.
+        if (tried.isEmpty()) return brief("Marked ${whoFew(marked)}", later, signInOut, ScanScreen.Mood.AIM)
         // What to say first: something to do (a sign-in, a password) before a code that only changed on the way.
         val lead = tried.sortedBy { if (it.answer?.optString("error") == "qr") 1 else 0 }.first()
         val error = lead.answer?.optString("error").orEmpty()
-        if (error == "signedout" && !lead.second && marked.isEmpty()) return signIn()
+        if (error == "signedout" && !lead.other && marked.isEmpty()) return signIn()
         val typeIt = "Type it in Spectrum" to { openSpectrum(AttendanceCode(read.code.sessid, null).link()) }
         val button: Pair<String, () -> Unit>? = when {
-            secondOut -> "Sign in again" to { signInSecond() }
-            left.any { !it.second && it.answer?.optString("error") == "signedout" } -> "Sign in" to { openSpectrum("${Spectrum.SITE}/my/") }
-            // The session's own page is the user's: no way there for the second account.
-            !lead.second && error !in setOf("qr", "network", "closed", "notopen", "unreachable", "blocked") -> typeIt
+            signInOut != null -> signInOut
+            left.any { !it.other && it.answer?.optString("error") == "signedout" } -> "Sign in" to { openSpectrum("${Spectrum.SITE}/my/") }
+            // The session's own page is the user's: no way there for the other accounts.
+            !lead.other && error !in setOf("qr", "network", "closed", "notopen", "unreachable", "blocked") -> typeIt
             else -> null
         }
         val mood = if (tried.all { it.answer?.optString("error") == "qr" }) ScanScreen.Mood.AIM else ScanScreen.Mood.TROUBLE
@@ -426,8 +447,9 @@ class ScanActivity : Activity() {
             val (title, body) = problem(error, lead.answer?.optString("detail"))
             return brief(title, listOf(body, later).filter { it.isNotEmpty() }.joinToString(" "), button, mood)
         }
-        val title = if (marked.isNotEmpty()) "Marked ${whoAll(marked)}" else problem(error, null).first
-        val body = (tried.map { a -> "Not ${who(a)} yet: ${reason(a)}." } + later).filter { it.isNotEmpty() }.joinToString(" ")
+        val title = if (marked.isNotEmpty()) "Marked ${whoFew(marked)}" else problem(error, null).first
+        // Those stopped by the same said once: "Not Aina and Tan Wei Ming yet: the code changed on the way."
+        val body = (tried.groupBy(::reason).map { (why, list) -> "Not ${whoAll(list)} yet: $why." } + later).filter { it.isNotEmpty() }.joinToString(" ")
         brief(title, body, button, mood)
     }
 
@@ -457,7 +479,7 @@ class ScanActivity : Activity() {
             "network" -> "Spectrum takes this session from UM's Wi-Fi only"
             "closed", "notopen" -> "Spectrum isn't taking attendance for the session now"
             "nostatus" -> "Spectrum offered no status"
-            "signedout" -> if (a.second) "Microsoft wants ${who(a)} to sign in again" else "Spectrum wants you to sign in again"
+            "signedout" -> if (a.other) "Microsoft wants ${who(a)} to sign in again" else "Spectrum wants you to sign in again"
             "unreachable", "blocked" -> "couldn't reach Spectrum"
             else -> said?.trimEnd('.') ?: "Spectrum didn't take it"
         }
@@ -475,10 +497,10 @@ class ScanActivity : Activity() {
         val course = courseOf(you.marked?.optInt("cmid") ?: 0) ?: what?.substringBefore(' ')
         val at = SpectrumStore.hm(System.currentTimeMillis())
         val said = when {
-            second == null -> if (already) "Spectrum had your attendance for this session." else "Spectrum recorded it at $at."
-            already -> "Spectrum had attendance for you and ${who(second!!)} already."
-            statuses.size > 1 -> "Spectrum recorded " + accounts.joinToString(" and ") { a -> "${who(a)} as ${a.marked!!.optString("status").ifBlank { "present" }.lowercase()}" } + " at $at."
-            else -> "Spectrum recorded you and ${who(second!!)} at $at."
+            others.isEmpty() -> if (already) "Spectrum had your attendance for this session." else "Spectrum recorded it at $at."
+            already -> "Spectrum had attendance for ${whoAll(accounts)} already."
+            statuses.size > 1 -> "Spectrum recorded " + accounts.joinToString("; ") { a -> "${who(a)} as ${a.marked!!.optString("status").ifBlank { "present" }.lowercase()}" } + " at $at."
+            else -> "Spectrum recorded ${whoAll(accounts)} at $at."
         }
         Haptics.threshold(screen.view, true)
         screen.show(
@@ -540,7 +562,7 @@ class ScanActivity : Activity() {
                 waiting?.let { waiting = null; answered(you, it, JSONObject().put("error", "unreachable").put("detail", error.description.toString())) }
             }
         }
-        page.loadUrl(SecondAccountService.PAGE)
+        page.loadUrl(AccountService.PAGE)
         // Not on Spectrum by then: Microsoft (or Spectrum's own login page) wants the user, or Spectrum's out of reach.
         main.postDelayed({
             if (load != loads || pageReady) return@postDelayed
@@ -733,8 +755,8 @@ class ScanActivity : Activity() {
         private const val SAME_AGAIN = 5_000L
         private const val ANSWER_WITHIN = 30_000L
         private const val PAGE_WITHIN = 30_000L
-        /** The second account's page may still be opening (in its own time, [PAGE_WITHIN]) when the code comes. */
-        private const val SECOND_WITHIN = 45_000L
+        /** An other account's page may still be opening (in its own time, [PAGE_WITHIN]) when the code comes. */
+        private const val OTHER_WITHIN = 45_000L
 
         fun intent(c: Context) = Intent(c, ScanActivity::class.java)
 
@@ -963,13 +985,12 @@ class ScanScreen(private val ui: Ui, what: String?, onClose: (View) -> Unit) {
 }
 
 /**
- * Where to hold the code: the camera dimmed around a rounded square, its corners marked in the accent.
+ * Where to hold the code: a rounded square's corners in the accent over the camera, nothing dimmed around it.
  * Aiming, the corners pulse like a heartbeat ([pulse]); marking, they close in and the square glows; done, a
  * tick pops up in an accent disc; trouble, the corners go white and shake their heads.
  */
 @SuppressLint("ViewConstructor")
 class Finder(private val ui: Ui) : View(ui.context) {
-    private val dim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x8C000000.toInt() }
     private val corners = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = ui.dp(5f).toFloat()
@@ -1123,13 +1144,6 @@ class Finder(private val ui: Ui) : View(ui.context) {
     override fun onDraw(canvas: Canvas) {
         if (hole.isEmpty) return
         val r = ui.dp(28f).toFloat()
-        // The camera dimmed but for the square; more so once it's done.
-        dim.alpha = (0x8C + (0xD0 - 0x8C) * ticked).toInt()
-        path.reset()
-        path.fillType = Path.FillType.EVEN_ODD
-        path.addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
-        path.addRoundRect(hole, r, r, Path.Direction.CW)
-        canvas.drawPath(path, dim)
         if (lit > 0f) {
             glow.alpha = (lit * 0.22f * 255).toInt()
             canvas.drawRoundRect(hole, r, r, glow)

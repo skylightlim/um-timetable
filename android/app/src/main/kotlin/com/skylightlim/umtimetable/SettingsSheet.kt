@@ -120,8 +120,6 @@ object SettingsSheet {
 
         val tt = h.timetable
         val reminders = ClassReminders.CHOICES
-        // The second account's name ("" when Spectrum didn't say it), null with none.
-        val second = if (signedIn) SecondAccount.name(context) else null
         group("Classes", listOfNotNull(
             timetable(h, tt),
             exams(h, context),
@@ -132,19 +130,19 @@ object SettingsSheet {
                 choose = { i -> ClassReminders.setBefore(context, reminders[i].first) },
                 // Asked once the card is back: choosing a time with notifications off asks for them.
                 after = { i -> if (reminders[i].first != null && !Notify.allowed(context)) h.enableNotifications() }),
-            // Marking attendance by itself, as each class starts (AutoAttendance), and its log: each try and what went wrong.
-            if (signedIn) row(ui, "Mark my attendance", "Settles your attendance as each class starts",
-                Toggle(ui, AutoAttendance.enabled(context)) { on ->
-                    AutoAttendance.setEnabled(context, on)
-                    // Its alarms have to wake the app: ask for that now, while the user is here for it.
-                    if (on) BatteryHelp.offer(ui, force = true)
-                }.apply { contentDescription = "Mark my attendance" }) else null,
-            // The lecturer's QR code, read in the app (ScanActivity): one scan marks the second account too.
-            if (signedIn) row(ui, "Scan attendance QR", second?.let { "One scan marks you and ${it.ifBlank { "your second account" }}" }
-                ?: "Marks you with the lecturer's code", chevron(ui)) { Haptics.tick(page); context.startActivity(ScanActivity.intent(context)) } else null,
-            if (signedIn) secondAccount(h, context, second) else null,
-            if (signedIn) row(ui, "Attendance log", end = chosen(ui, value(ui, AttendanceLogPage.short(context)))) { openLog() } else null,
         ))
+
+        // Attendance, once signed in to Spectrum: marking it by itself as each class starts (AutoAttendance) and its
+        // log, each try and what went wrong; the QR scanner (ScanActivity), and the other accounts one scan marks too.
+        if (signedIn) group("Attendance", listOf(
+            row(ui, "Mark my attendance", end = Toggle(ui, AutoAttendance.enabled(context)) { on ->
+                AutoAttendance.setEnabled(context, on)
+                // Its alarms have to wake the app: ask for that now, while the user is here for it.
+                if (on) BatteryHelp.offer(ui, force = true)
+            }.apply { contentDescription = "Mark my attendance" }),
+            row(ui, "Attendance log", end = chosen(ui, value(ui, AttendanceLogPage.short(context)))) { openLog() },
+            row(ui, "Scan attendance QR", end = chevron(ui)) { Haptics.tick(page); context.startActivity(ScanActivity.intent(context)) },
+        ) + otherAccounts(h, context))
 
         // Android owns the switch: off, it asks; on, it opens the app's notification settings.
         // Android 12 can't ask (no permission there), so off opens the settings too.
@@ -156,6 +154,8 @@ object SettingsSheet {
             row(ui, "Check for updates", end = chevron(ui)) { h.checkForUpdates() },
             // The tour a new user sees once ([Tour]), again.
             row(ui, "App tour", end = chevron(ui)) { Haptics.tick(page); h.showTour() },
+            // An email to the app's maker.
+            row(ui, "Send feedback", end = chevron(ui)) { Haptics.tick(page); sendFeedback(context) },
             if (signedIn) {
                 lateinit var out: View
                 out = button(ui, "Sign out") { h.signOut(out) }
@@ -194,22 +194,49 @@ object SettingsSheet {
     }
 
     /**
-     * The second account's row ([SecondAccount]): another SiswaMail, signed in only to be marked when the user
-     * scans a QR code. Add opens its sign-in; Remove signs it out on this phone, once asked.
+     * The other accounts ([OtherAccounts]): other SiswaMail accounts, signed in only to be marked when the user
+     * scans a QR code. A row each, its name with Remove, which signs it out on this phone once asked; then
+     * "Mark another account", whose Add opens a sign-in, while there's a slot free.
      */
-    private fun secondAccount(h: SpectrumHost, context: Context, name: String?): View {
+    private fun otherAccounts(h: SpectrumHost, context: Context): List<View> {
         val ui = h.ui
-        if (name == null) return row(ui, "Second account", "Marked with you when you scan", button(ui, "Add") {
-                context.startActivity(android.content.Intent(context, SecondSignInActivity::class.java))
-            })
-        lateinit var remove: View
-        remove = button(ui, "Remove") {
-            lateinit var close: (then: (() -> Unit)?) -> Unit
-            val card = ConfirmDialog.card(ui, "Remove the second account?", "It's signed out on this phone. Adding it again takes its SiswaMail sign-in.", "Remove",
-                onCancel = { close(null) }, onConfirm = { close { SecondAccount.forget(context); h.redraw() } })
-            close = ConfirmDialog.present(ui, card, from = Motion.onScreen(remove))
+        val rows = OtherAccounts.all(context).map { (slot, name) ->
+            val shown = name.ifBlank { "Another account" }
+            lateinit var remove: View
+            remove = button(ui, "Remove") {
+                lateinit var close: (then: (() -> Unit)?) -> Unit
+                val card = ConfirmDialog.card(ui, "Remove $shown?", "It's signed out on this phone. Adding it again takes its SiswaMail sign-in.", "Remove",
+                    onCancel = { close(null) }, onConfirm = { close { OtherAccounts.forget(context, slot); h.redraw() } })
+                close = ConfirmDialog.present(ui, card, from = Motion.onScreen(remove))
+            }
+            row(ui, shown, end = remove)
         }
-        return row(ui, name.ifBlank { "Second account" }, "Second account · marked when you scan", remove)
+        if (OtherAccounts.free(context) == null) return rows
+        return rows + row(ui, "Mark another account", end = button(ui, "Add") { OtherAccounts.add(context) })
+    }
+
+    /** Where Send feedback writes to: the app's maker. */
+    private const val FEEDBACK = "chenyulim105@gmail.com"
+
+    /**
+     * Settings' Send feedback: the phone's email app, writing to the app's maker, with the app's version and the
+     * phone under the message so a problem can be traced. With no email app, the address is copied instead.
+     */
+    private fun sendFeedback(context: Context) {
+        val app = context.getString(R.string.app_name)
+        val (code, name) = Updater.installed(context)
+        val subject = "$app feedback"
+        val body = "\n\n—\n$app $name ($code) · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL}"
+        val mail = android.content.Intent(android.content.Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:$FEEDBACK?subject=${android.net.Uri.encode(subject)}&body=${android.net.Uri.encode(body)}"))
+            .putExtra(android.content.Intent.EXTRA_EMAIL, arrayOf(FEEDBACK))
+            .putExtra(android.content.Intent.EXTRA_SUBJECT, subject)
+            .putExtra(android.content.Intent.EXTRA_TEXT, body)
+        try {
+            context.startActivity(mail)
+        } catch (_: android.content.ActivityNotFoundException) {
+            context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Email", FEEDBACK))
+            android.widget.Toast.makeText(context, "No email app here: $FEEDBACK is copied.", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun button(ui: Ui, text: String, onClick: () -> Unit) = ui.text(text, 14f, ui.p.accentText, ui.f.bodySemi).apply {

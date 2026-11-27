@@ -54,10 +54,10 @@ import java.io.File
  * Nth class of the week (0 first); --ez edit true draws it in its edit mode (after a tap on its pen).
  * view scan draws the attendance QR scanner at screen height over a stand-in for the camera (a made-up code in
  * the frame): --es state aim|working|done|trouble|camera (the camera refused), --es what "WIX1001 tutorial" as
- * from auto attendance's notification (the reason line and Open in Spectrum); --es second NAME with a second
- * account, and then also --es state half (the user marked, the code changed before the second) or out (the
- * second account has to sign in again); --ef pulse MS: the frame MS into its pulse while aiming (0–510 moves).
- * view webbar --es bar second: the second account's sign-in.
+ * from auto attendance's notification (the reason line and Open in Spectrum); --es others 'NAME|NAME' with other
+ * accounts, and then also --es state half (the user marked, the code changed before the others) or out (the first
+ * other account has to sign in again); --ef pulse MS: the frame MS into its pulse while aiming (0–510 moves).
+ * view webbar --es bar account: an other account's sign-in.
  */
 class DebugRenderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -171,7 +171,7 @@ class DebugRenderReceiver : BroadcastReceiver() {
             "webbar" -> when (intent.getStringExtra("bar") ?: "maya") {
                 "spectrum" -> WebBar(host.ui, "Spectrum", "Assignment 2: Group report (Week 6)", "Done", null, null, compact = true) {}
                 "login" -> WebBar(host.ui, "SiswaMail", "Sign in to Spectrum", "Cancel", "Sign in with your SiswaMail. Your login stays on this phone; the app only talks to Spectrum.", null, compact = false) {}
-                "second" -> WebBar(host.ui, "Second account", "Sign in", "Cancel", "Sign in with the other SiswaMail. It's only marked when you scan a QR code: the app doesn't sync or read its Spectrum. At \"Stay signed in?\" choose Yes.", null, compact = false) {}
+                "account" -> WebBar(host.ui, "Another account", "Sign in", "Cancel", "Sign in with the other SiswaMail. It's only marked when you scan a QR code: the app doesn't sync or read its Spectrum. At \"Stay signed in?\" choose Yes.", null, compact = false) {}
                 "timeedit" -> WebBar(host.ui, "TimeEdit", "Get your timetable", "Close", "Reading your 5 courses on TimeEdit…", "Get timetable", compact = false) {}.also { it.action.isEnabled = false }
                 else -> WebBar(host.ui, "MAYA", "Import your timetable", "Close", "Sign in to MAYA, and the app opens your timetable and reads it. Your password goes only to MAYA or Microsoft; this app never sees it.", "Read this page", compact = false) {}
             }.view.apply { setBackgroundColor(host.ui.p.ground) }
@@ -227,23 +227,25 @@ class DebugRenderReceiver : BroadcastReceiver() {
     /**
      * The QR scanner's face (ScanScreen) in --es state, over a dim grey "camera" with a made-up attendance code where
      * the frame is, laid out as on screen (the status and navigation bars' room taken from the phone). The words are
-     * the scanner's own for each state, with --es second's name for the second account.
+     * the scanner's own for each state, with --es others' names for the other accounts.
      */
     private fun scan(c: Context, intent: Intent): View {
         val ui = Ui(c, Scheme.load(c).applyTo(Palette.DARK), Fonts(c))
         val what = intent.getStringExtra("what")
-        val second = intent.getStringExtra("second")
+        val others = intent.getStringExtra("others")?.split('|')?.filter { it.isNotBlank() }.orEmpty()
+        fun all(list: List<String>) = if (list.size < 2) list.joinToString() else list.dropLast(1).joinToString(", ") + " and " + list.last()
+        val second = others.takeIf { it.isNotEmpty() }?.let(::all)
         val screen = ScanScreen(ui, what) {}
         val res = c.resources
         fun bar(name: String) = res.getIdentifier(name, "dimen", "android").takeIf { it != 0 }?.let(res::getDimensionPixelSize) ?: 0
         screen.inset(0, bar("status_bar_height"), 0, bar("navigation_bar_height"))
         val why = "The session needs its QR code scanned in class."
         when (intent.getStringExtra("state") ?: "aim") {
-            "working" -> screen.show(ScanScreen.Mood.WORKING, "Marking you${second?.let { " and $it" }.orEmpty()}", "Sending the code to Spectrum…", null)
+            "working" -> screen.show(ScanScreen.Mood.WORKING, "Marking ${if (others.size < 2) all(listOf("you") + others) else "you and ${others.size} others"}", "Sending the code to Spectrum…", null)
             "done" -> screen.show(ScanScreen.Mood.DONE, "Marked present",
-                "WIX1001 · " + if (second != null) "Spectrum recorded you and $second at 10:02." else "Spectrum recorded it at 10:02.", "Done" to {})
-            "half" -> screen.show(ScanScreen.Mood.AIM, "Marked you", "Not ${second ?: "your second account"} yet: the code changed on the way. Keep it in the frame.", null, quiet = true)
-            "out" -> screen.show(ScanScreen.Mood.AIM, "", "${second ?: "Your second account"} needs to sign in again before a scan marks them.", "Sign in again" to {}, quiet = true)
+                "WIX1001 · " + if (second != null) "Spectrum recorded ${all(listOf("you") + others)} at 10:02." else "Spectrum recorded it at 10:02.", "Done" to {})
+            "half" -> screen.show(ScanScreen.Mood.AIM, "Marked you", "Not ${all(others.ifEmpty { listOf("your second account") })} yet: the code changed on the way. Keep it in the frame.", null, quiet = true)
+            "out" -> screen.show(ScanScreen.Mood.AIM, "", "${others.firstOrNull() ?: "Your second account"} needs to sign in again before a scan marks them.", "Sign in again" to {}, quiet = true)
             "trouble" -> screen.show(ScanScreen.Mood.TROUBLE, "Only on UM's Wi-Fi", "Spectrum takes this session from the campus network only. Join UM's Wi-Fi, then scan again.", null, quiet = true)
             "camera" -> screen.show(ScanScreen.Mood.TROUBLE, "The camera is off", "Let ${c.getString(R.string.app_name)} use the camera to read the lecturer's QR code. It only reads codes: nothing is kept or sent but the code's link, to Spectrum.", "Allow the camera" to {})
             // Aiming: no card, but from auto attendance's notification, why and the class's page.

@@ -69,8 +69,9 @@
             android:exported="false"
             android:screenOrientation="portrait" />
 
-        <!-- The second account (SecondAccount), marked when the user scans a QR code: its sign-in and its hidden
-             Spectrum page run in a process of their own, where WebView keeps its own cookies, apart from the user's. -->
+        <!-- The other accounts (OtherAccounts), marked when the user scans a QR code: each one's sign-in and hidden
+             Spectrum page run in a process of its own, where WebView keeps that account's cookies apart from the
+             user's and the others'. One slot each, "second" to "sixth": Android only runs the processes named here. -->
         <activity
             android:name=".SecondSignInActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
@@ -80,6 +81,42 @@
             android:name=".SecondAccountService"
             android:exported="false"
             android:process=":second" />
+        <activity
+            android:name=".ThirdSignInActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:process=":third" />
+        <service
+            android:name=".ThirdAccountService"
+            android:exported="false"
+            android:process=":third" />
+        <activity
+            android:name=".FourthSignInActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:process=":fourth" />
+        <service
+            android:name=".FourthAccountService"
+            android:exported="false"
+            android:process=":fourth" />
+        <activity
+            android:name=".FifthSignInActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:process=":fifth" />
+        <service
+            android:name=".FifthAccountService"
+            android:exported="false"
+            android:process=":fifth" />
+        <activity
+            android:name=".SixthSignInActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:process=":sixth" />
+        <service
+            android:name=".SixthAccountService"
+            android:exported="false"
+            android:process=":sixth" />
 
         <!-- Lends a downloaded update to the installer, read only (Updater). -->
         <provider
