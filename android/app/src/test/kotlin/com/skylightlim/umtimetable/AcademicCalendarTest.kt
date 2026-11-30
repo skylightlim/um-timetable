@@ -61,4 +61,17 @@ class AcademicCalendarTest {
         assertFalse(AcademicCalendar.stale(d("2027-03-10"), d("2027-07-20")))
         assertFalse(AcademicCalendar.stale(d("2027-03-10"), d("2027-10-20")))
     }
+
+    @Test fun coversItsOwnSemesterOnly() {
+        fun d(s: String): LocalDate = LocalDate.parse(s)
+        // Got before or in semester I: its classes, not semester II's.
+        assertTrue(AcademicCalendar.covers(d("2026-09-20"), d("2026-12-07")))
+        assertTrue(AcademicCalendar.covers(d("2026-10-10"), d("2027-02-07")))
+        assertFalse(AcademicCalendar.covers(d("2026-10-10"), d("2027-03-01")))
+        // Got in the break after it: semester II's, not the special semester's.
+        assertTrue(AcademicCalendar.covers(d("2027-02-20"), d("2027-03-01")))
+        assertFalse(AcademicCalendar.covers(d("2027-02-20"), d("2027-07-19")))
+        // After the calendar's last semester, nothing is known: shown as it is.
+        assertTrue(AcademicCalendar.covers(d("2027-10-01"), d("2027-10-20")))
+    }
 }

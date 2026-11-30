@@ -71,6 +71,9 @@ object AcademicCalendar {
         return today >= start.minusDays(14) && got <= before
     }
 
+    /** A timetable got on [got] has [day]'s classes: it's of the semester [got] is in or before, and [day] is no later. */
+    fun covers(got: LocalDate, day: LocalDate): Boolean = semesterEnd(got)?.let { day <= it } ?: true
+
     /** The semester week [date] falls in, between two semesters [Kind.BETWEEN], or null outside the calendar's semesters. */
     fun week(date: LocalDate): Week? {
         val monday = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))

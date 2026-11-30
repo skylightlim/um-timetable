@@ -222,12 +222,15 @@ class Timetable(
         fun local(context: Context): String? = File(context.filesDir, LOCAL).takeIf { it.exists() }?.readText()
 
         /** The app's timetable is last semester's ([AcademicCalendar.stale]): got before the last one ended, a new one near. */
-        fun stale(context: Context, today: java.time.LocalDate = java.time.LocalDate.now()): Boolean {
-            val file = File(context.filesDir, LOCAL)
-            if (!file.exists()) return false
-            val got = java.time.Instant.ofEpochMilli(file.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-            return AcademicCalendar.stale(got, today)
-        }
+        fun stale(context: Context, today: java.time.LocalDate = java.time.LocalDate.now()): Boolean =
+            got(context)?.let { AcademicCalendar.stale(it, today) } ?: false
+
+        /** The app's timetable has [day]'s classes ([AcademicCalendar.covers]): not the next semester's, which has its own. */
+        fun covers(context: Context, day: java.time.LocalDate): Boolean = got(context)?.let { AcademicCalendar.covers(it, day) } ?: true
+
+        /** When the app's timetable was got, from its file's date (a sync leaves it alone); null before there's one. */
+        private fun got(context: Context): java.time.LocalDate? = File(context.filesDir, LOCAL).takeIf { it.exists() }
+            ?.let { java.time.Instant.ofEpochMilli(it.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
 
         fun setLocal(context: Context, json: String?) {
             val file = File(context.filesDir, LOCAL)
