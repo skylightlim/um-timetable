@@ -171,7 +171,8 @@ To release a new version of the app, once the user asks:
   otherwise: set every view's state on every update (`ExamWidgetRenderer.reset`). Missing that, the exam
   countdown went blank after a resize from 2×2 to 2×1. Draw it with `--ei fromW/fromH` to check.
 - An app's exact alarm comes no sooner than about 5 s after it's set; the countdown's seconds are drawn
-  from a broadcast held open between alarms (`ExamWidget.secondsWindow`).
+  from the app's own process between alarms (`ExamWidget.drawSeconds`). Holding the alarm's broadcast
+  open instead queued the next broadcast (a tap) behind it for up to 5 s.
 - Baselines in a row: `baselineAlignedChildIndex` must be set after the children are added (before, it
   throws), and a wrap-content LinearLayout measures its children unaligned, cutting off the lowest
   (Day's cards are a `BaselineRow` for this).

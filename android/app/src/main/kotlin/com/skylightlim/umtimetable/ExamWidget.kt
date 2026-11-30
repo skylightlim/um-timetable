@@ -17,7 +17,7 @@ import java.time.LocalDateTime
  * [ExamWidgetRenderer]. [TimetableWidget]'s minute tick, boot and time-change handling re-render it too.
  *
  * A tap on the time counts it in the next unit ([CountUnit]; each widget keeps its own); counting in seconds, it
- * re-renders every second while the screen is on ([secondsWindow]). A tap on an exam opens Week at its week.
+ * re-renders every second while the screen is on ([drawSeconds]). A tap on an exam opens Week at its week.
  */
 class ExamWidget : AppWidgetProvider() {
 
@@ -42,7 +42,7 @@ class ExamWidget : AppWidgetProvider() {
         super.onReceive(context, intent)
         when (intent.action) {
             ACTION_TAP -> tap(context, intent)
-            ACTION_SECOND -> secondsWindow(context, goAsync())
+            ACTION_SECOND -> drawSeconds(context)
         }
     }
 
@@ -58,32 +58,13 @@ class ExamWidget : AppWidgetProvider() {
                 val unit = unitOf(c, id).next()
                 uiPrefs(c).edit().putString(unitKey(id), unit.name).apply()
                 render(c, AppWidgetManager.getInstance(c), id)
-                if (unit == CountUnit.SECONDS) secondsWindow(c, goAsync()) else keepTicking(c)
+                drawSeconds(c, now = false)
             }
             DO_WEEK -> intent.getStringExtra(EXTRA_DATE)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let {
                 c.startActivity(weekIntent(c, it))
             }
             DO_SETTINGS -> c.startActivity(Intent(c, MainActivity::class.java).putExtra(MainActivity.EXTRA_VIEW, "settings").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
-    }
-
-    /**
-     * The seconds until the next alarm, drawn from here: Android lets an app's exact alarm come no sooner than about
-     * 5 s after it's set, so each one ([keepTicking]) holds the broadcast open ([goAsync]) and draws every second up to
-     * the next. Widgets that stop counting in seconds meanwhile are left alone.
-     */
-    private fun secondsWindow(c: Context, pending: PendingResult) {
-        val manager = AppWidgetManager.getInstance(c)
-        fun draw() = ids(c).filter { unitOf(c, it) == CountUnit.SECONDS }.forEach { render(c, manager, it) }
-        draw()
-        val until = keepTicking(c) ?: return pending.finish()
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        fun step() {
-            val next = (System.currentTimeMillis() / 1000 + 1) * 1000 + 20
-            if (next > until - 500) return pending.finish()
-            handler.postDelayed({ draw(); step() }, next - System.currentTimeMillis())
-        }
-        step()
     }
 
     companion object {
@@ -100,6 +81,32 @@ class ExamWidget : AppWidgetProvider() {
         /** The unit widget [id] counts in (days until its time is tapped). */
         fun unitOf(c: Context, id: Int): CountUnit =
             uiPrefs(c).getString(unitKey(id), null)?.let { n -> CountUnit.entries.firstOrNull { it.name == n } } ?: CountUnit.DAYS
+
+        /** The seconds' drawing between alarms ([drawSeconds]), on the main thread, cancelled as a whole by its token. */
+        private val ticker by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+        private val TICKS = Any()
+
+        /**
+         * The widgets counting in seconds drawn now (unless [now] is false: they just were) and then every second up to
+         * the next alarm, from this process: Android lets an app's exact alarm come no sooner than about 5 s after it's
+         * set ([keepTicking]). The alarm's broadcast isn't held open meanwhile (an earlier version did, and a tap,
+         * queued behind it, then took up to 5 s to change the unit). With none counting in seconds, or the screen
+         * off, nothing more.
+         */
+        fun drawSeconds(c: Context, now: Boolean = true) {
+            ticker.removeCallbacksAndMessages(TICKS)
+            val manager = AppWidgetManager.getInstance(c)
+            fun draw() = ids(c).filter { unitOf(c, it) == CountUnit.SECONDS }.forEach { render(c, manager, it) }
+            if (now) draw()
+            val until = keepTicking(c) ?: return
+            val power = c.getSystemService(PowerManager::class.java)
+            fun step() {
+                val next = (System.currentTimeMillis() / 1000 + 1) * 1000 + 20
+                if (next > until - 500) return
+                ticker.postDelayed({ if (power.isInteractive) { draw(); step() } }, TICKS, next - System.currentTimeMillis())
+            }
+            step()
+        }
 
         private fun ids(c: Context): IntArray = AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, ExamWidget::class.java))
 

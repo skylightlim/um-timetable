@@ -49,7 +49,7 @@ class TimetableWidget : AppWidgetProvider() {
             ids.forEach { render(context, manager, it) }
             val exams = manager.getAppWidgetIds(ComponentName(context, ExamWidget::class.java))
             exams.forEach { ExamWidget.render(context, manager, it) }
-            ExamWidget.keepTicking(context)
+            ExamWidget.drawSeconds(context, now = false)
             if (ids.isNotEmpty() || exams.isNotEmpty()) scheduleTick(context)
         }
 

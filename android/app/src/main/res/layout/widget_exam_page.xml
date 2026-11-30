@@ -42,6 +42,14 @@
             android:layout_marginStart="8dp" />
     </LinearLayout>
 
+    <!-- When, under the label where there's no room beside it -->
+    <ImageView
+        android:id="@+id/x_when_below"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:visibility="gone" />
+
     <!-- The time left: the number large, its unit and the rest beside it, their capitals' tops in line -->
     <LinearLayout
         android:id="@+id/x_count"
@@ -114,6 +122,7 @@
             android:src="@drawable/card_fill" />
 
         <LinearLayout
+            android:id="@+id/x_card_in"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"

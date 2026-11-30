@@ -96,11 +96,9 @@ object ExamWidgetRenderer {
     private const val STACK_PAD = 12f
 
     /** The large number's sizes, largest first: the largest that leaves room for the card is used. */
-    private val HERO = floatArrayOf(144f, 128f, 112f, 96f, 80f, 64f, 52f, 44f, 36f, 30f, 26f)
+    private val HERO = floatArrayOf(144f, 128f, 112f, 100f, 88f, 76f, 68f, 60f, 52f, 46f, 40f, 36f, 32f, 28f, 26f)
     /** Below this the number gives the card up rather than shrinking further. */
     private const val HERO_WITH_CARD = 52f
-    /** Below this, a long number ("3,479,400" seconds) does. */
-    private const val LONG_WITH_CARD = 26f
     /** A card narrower than this has no room for the hall beside the name: it goes in the small line. */
     private const val ROOM_BESIDE = 240f
 
@@ -188,7 +186,7 @@ object ExamWidgetRenderer {
 
     /** Every part of a page as the layout has it, before a page says what it shows (see [build]). */
     private fun reset(rv: RemoteViews) {
-        for (id in intArrayOf(R.id.x_top, R.id.x_when, R.id.x_rest, R.id.x_rest_below, R.id.x_note, R.id.x_card, R.id.x_room, R.id.x_progress, R.id.x_list, R.id.x_end)) {
+        for (id in intArrayOf(R.id.x_top, R.id.x_when, R.id.x_when_below, R.id.x_rest, R.id.x_rest_below, R.id.x_note, R.id.x_card, R.id.x_room, R.id.x_progress, R.id.x_list, R.id.x_end)) {
             rv.setViewVisibility(id, View.GONE)
         }
         for (id in intArrayOf(R.id.x_head, R.id.x_label, R.id.x_gap, R.id.x_unit)) rv.setViewVisibility(id, View.VISIBLE)
@@ -227,16 +225,16 @@ object ExamWidgetRenderer {
     }
 
     /** How a page with the exam's card is laid out, tried in order until one fits ([page]). */
-    private enum class Card { FULL, COMPACT, TINY }
-    private class Plan(val label: Boolean, val below: Boolean, val card: Card, val minHero: Float)
+    private enum class Card { FULL, COMPACT, SMALL }
+    private class Plan(val below: Boolean, val card: Card, val minHero: Float)
     private val PLANS = listOf(
-        // The label and when; the rest of the time beside the number; the card with its note, then without.
-        Plan(true, false, Card.FULL, HERO_WITH_CARD),
-        Plan(true, false, Card.COMPACT, HERO_WITH_CARD),
+        // The rest of the time beside the number; the card with its note, then without.
+        Plan(false, Card.FULL, HERO_WITH_CARD),
+        Plan(false, Card.COMPACT, HERO_WITH_CARD),
         // Narrow: the rest of the time (or a long number's unit) under the number.
-        Plan(true, true, Card.COMPACT, HERO_WITH_CARD),
-        // Narrowest (a 2×2 stack): no label, a smaller number, the date and hall on the card.
-        Plan(false, true, Card.TINY, 44f),
+        Plan(true, Card.COMPACT, HERO_WITH_CARD),
+        // Narrowest (a 2×2 stack): a small card, the time and the hall under the name, and a smaller number.
+        Plan(true, Card.SMALL, 36f),
     )
 
     /** Where the unit and the rest of the time go: beside the number; the unit beside, the rest under; the unit under. */
@@ -245,7 +243,8 @@ object ExamWidgetRenderer {
     /**
      * Fills page [rv] (sized and padded as [box]) for exam [index] of [ahead], counting in [unit]: true when it has
      * the exam's card, false when there was room only for the time left, shown alone (2×1). [taps] says what a tap
-     * on each part does (a page in the stack is a card of its own there).
+     * on each part does (a page in the stack is a card of its own there). A page with the card always says which exam
+     * and when ("NEXT EXAM", "THU 4 FEB", the date under the label where there's no room beside it).
      */
     private fun page(
         context: Context, rv: RemoteViews, k: WidgetRenderer.Colors, f: WidgetRenderer.Faces, timetable: Timetable,
@@ -263,6 +262,14 @@ object ExamWidgetRenderer {
             rv.setInt(R.id.x_page, "setBackgroundResource", R.drawable.card_fill)
             rv.backTint(R.id.x_page, k) { it.surface }
         }
+        // A narrow page (a 2×2) has tighter gaps and a tighter card.
+        val tight = inner < 140f
+        val gap = if (tight) 8f else GAP
+        val padH = if (tight) 10f else CARD_PAD_H
+        val padV = if (tight) 9f else CARD_PAD_V
+        rv.setViewLayoutMargin(R.id.x_count, RemoteViews.MARGIN_TOP, gap, COMPLEX_UNIT_DIP)
+        rv.setViewLayoutMargin(R.id.x_card, RemoteViews.MARGIN_TOP, gap, COMPLEX_UNIT_DIP)
+        rv.setViewPadding(R.id.x_card_in, (padH * d).toInt(), (padV * d).toInt(), (padH * d).toInt(), (padV * d).toInt())
         // A tap on the time counts in the next unit; on the exam, Week at its week; anywhere else, Settings.
         taps.settings(rv, R.id.x_page)
         taps.cycle(rv, R.id.x_count)
@@ -284,74 +291,91 @@ object ExamWidgetRenderer {
             else -> "EXAM ${index + 1} OF ${ahead.size}"
         }
         val label = WidgetRenderer.draw(context, labelText, f.bold, 11f, inner, spacing = 0.12f)
-        // When, in what room is left beside the label: shortened ("4 FEB", "11:00"), or null when it doesn't fit.
-        val whenPic = when {
+        // When: beside the label, shortened if need be ("4 FEB", "11:00"); else whole, under it.
+        val whens = when {
             live -> listOf(whenText, clockText(next.end))
             days >= 2 -> listOf(whenText, dayMonth)
             else -> listOf(whenText)
-        }.asSequence().map { WidgetRenderer.draw(context, it.uppercase(), f.bold, 11f, inner, spacing = 0.12f) }
-            .firstOrNull { it.wide(context) <= inner - label.wide(context) - 8f }
+        }.map { WidgetRenderer.draw(context, it.uppercase(), f.bold, 11f, inner, spacing = 0.12f) }
+        val whenBeside = whens.firstOrNull { it.wide(context) <= inner - label.wide(context) - 8f }
+        val whenBelow = if (whenBeside != null) null else whens.firstOrNull { it.wide(context) <= inner }
+        val headH = label.dp(context) + (whenBelow?.let { 4f + it.dp(context) } ?: 0f)
 
         // The card: drawn first, as the large number gets the height it leaves. A narrow card has the hall in its
-        // small line rather than beside the name; a compact one keeps to a line each, without the note; a tiny one
-        // has the date and the hall under the name, as its page has no label.
+        // small line rather than beside the name; a compact one keeps to a line each, without the note; a small one
+        // has the time and the hall under the name, on a line or two.
         val course = timetable.courses.firstOrNull { it.code == next.code }
         val name = course?.name ?: next.code
         val ink: (Palette) -> Int = if (course != null) { p -> p.ink } else { p -> p.accentInk }
-        val cardInner = inner - 2 * CARD_PAD_H
+        val cardInner = inner - 2 * padH
         val narrow = cardInner < ROOM_BESIDE
         class Drawn(val title: Bitmap, val room: Bitmap?, val meta: Bitmap) {
-            val height = 2 * CARD_PAD_V + maxOf(title.dp(context), room?.dp(context) ?: 0f) + 7f + meta.dp(context) + if (live) 13f else 0f
+            val height = 2 * padV + maxOf(title.dp(context), room?.dp(context) ?: 0f) + 7f + meta.dp(context) + if (live) 13f else 0f
         }
         /** The card as [mode] draws it, or null when its small line would be cut short (the next plan does better). */
         fun card(mode: Card): Drawn? {
-            val room = if (narrow || mode == Card.TINY) null else WidgetRenderer.draw(context, next.shortRoom, f.sign, 28f, cardInner * 0.45f)
+            val room = if (narrow || mode == Card.SMALL) null else WidgetRenderer.draw(context, next.shortRoom, f.sign, 28f, cardInner * 0.45f)
             val nameRoom = cardInner - (room?.let { it.wide(context) + 8f } ?: 0f)
             val full = mode == Card.FULL
             val namePic = WidgetRenderer.draw(context, if (full) name else fitName(context, course, name, 15f, nameRoom, f.semi), f.semi, 15f, nameRoom, if (full) 2 else 1)
-            if (mode == Card.TINY) {
-                val time = if (live) "until ${clockText(next.end)}" else "$dayMonth ${clockText(next.start)}"
-                return Drawn(namePic, null, WidgetRenderer.draw(context, "$time\n${next.shortRoom}", f.body, 12f, cardInner, 2))
+            val range = "${clockText(next.start)}–${clockText(next.end)}"
+            if (mode == Card.SMALL) {
+                // The time and the hall on a line (the start alone if need be, a size smaller if need be), else on two.
+                val line = sequenceOf(12f, 11f).flatMap { size -> sequenceOf(range, clockText(next.start)).map { "$it · ${next.shortRoom}" to size } }
+                    .firstOrNull { (text, size) -> WidgetRenderer.measure(context, text, f.body, size) <= cardInner }
+                val meta = line?.let { (text, size) -> WidgetRenderer.draw(context, text, f.body, size, cardInner) }
+                    ?: WidgetRenderer.draw(context, "${clockText(next.start)}\n${next.shortRoom}", f.body, 11f, cardInner, 2)
+                return Drawn(namePic, null, meta)
             }
             // A narrow compact card's line has room for the hall and the start only.
-            val times = if (narrow && !full) clockText(next.start) else "${clockText(next.start)}–${clockText(next.end)}"
+            val times = if (narrow && !full) clockText(next.start) else range
             val meta = listOf(if (narrow) next.shortRoom else next.code, times, if (full) next.note else "")
                 .filter { it.isNotEmpty() }.joinToString(" · ")
             if (!full && WidgetRenderer.measure(context, meta, f.mono, 11f) > cardInner) return null
             return Drawn(namePic, room, WidgetRenderer.draw(context, meta, f.mono, 11f, cardInner, if (full) 2 else 1))
         }
 
-        // The large number, its unit and the rest: the largest size that fits with the plan's label and card.
-        val unitText = left.unit.uppercase()
-        val unitLine = WidgetRenderer.draw(context, unitText, f.bold, 13f, inner, spacing = 0.12f)
-        val unitWords = unitText.split(" ").map { WidgetRenderer.draw(context, it, f.bold, 13f, inner, spacing = 0.12f).wide(context) }
-        val restPic = left.rest?.let { WidgetRenderer.draw(context, it, f.body, 13f, inner) }
+        // The large number, its unit and the rest: the largest size that fits with the label and the plan's card.
+        val restGap = if (tight) 4f else 6f
+        rv.setViewLayoutMargin(R.id.x_rest_below, RemoteViews.MARGIN_TOP, restGap, COMPLEX_UNIT_DIP)
         /** The number, its unit (on one line, or on two: "HOUR / LEFT") and where they go. */
-        class Hero(val numberPic: Bitmap, val unitPic: Bitmap, val place: Place) {
+        class Hero(val numberPic: Bitmap, val unitPic: Bitmap, val restPic: Bitmap?, val place: Place) {
             val height = when (place) {
                 Place.BESIDE -> maxOf(numberPic.dp(context), unitPic.dp(context) + (restPic?.let { 6f + it.dp(context) } ?: 0f))
-                Place.REST_BELOW -> maxOf(numberPic.dp(context), unitPic.dp(context)) + (restPic?.let { 6f + it.dp(context) } ?: 0f)
-                Place.UNIT_BELOW -> numberPic.dp(context) + 6f + unitPic.dp(context)
+                Place.REST_BELOW -> maxOf(numberPic.dp(context), unitPic.dp(context)) + (restPic?.let { restGap + it.dp(context) } ?: 0f)
+                Place.UNIT_BELOW -> numberPic.dp(context) + restGap + unitPic.dp(context)
             }
         }
-        /** The number at [size] in [room] dp of height; [below], the rest of the time (or a long number's unit) may go under it. */
-        fun hero(size: Float, room: Float, below: Boolean): Hero? {
-            // Measured whole: a picture is cut short ("4,8…") at the room it's given.
-            if (WidgetRenderer.measure(context, left.number, f.sign, size) > inner) return null
-            val pic = WidgetRenderer.draw(context, left.number, f.sign, size, inner)
-            val beside = inner - pic.wide(context) - 8f
-            val unitBeside = when {
-                unitLine.wide(context) <= beside -> unitLine
-                unitWords.all { it <= beside } -> WidgetRenderer.draw(context, unitText, f.bold, 13f, beside, 2, 0.12f)
-                else -> null
+        /** [cd] drawn: its number at a size that fits, with its unit and rest. */
+        class Count(val cd: Countdown) {
+            val unitText = cd.unit.uppercase()
+            val unitLine = WidgetRenderer.draw(context, unitText, f.bold, 13f, inner, spacing = 0.12f)
+            val unitWords = unitText.split(" ").map { WidgetRenderer.draw(context, it, f.bold, 13f, inner, spacing = 0.12f).wide(context) }
+            val restPic = cd.rest?.let { WidgetRenderer.draw(context, it, f.body, 13f, inner) }
+
+            /** The number at [size] in [room] dp of height; [below], the rest of the time (or a long number's unit) may go under it. */
+            fun hero(size: Float, room: Float, below: Boolean): Hero? {
+                // Measured whole: a picture is cut short ("4,8…") at the room it's given.
+                if (WidgetRenderer.measure(context, cd.number, f.sign, size) > inner) return null
+                val pic = WidgetRenderer.draw(context, cd.number, f.sign, size, inner)
+                val beside = inner - pic.wide(context) - 8f
+                val unitBeside = when {
+                    unitLine.wide(context) <= beside -> unitLine
+                    unitWords.all { it <= beside } -> WidgetRenderer.draw(context, unitText, f.bold, 13f, beside, 2, 0.12f)
+                    else -> null
+                }
+                val h = when {
+                    unitBeside != null && (restPic?.wide(context) ?: 0f) <= beside -> Hero(pic, unitBeside, restPic, Place.BESIDE)
+                    below && unitBeside != null -> Hero(pic, unitBeside, restPic, Place.REST_BELOW)
+                    below && restPic == null && unitLine.wide(context) <= inner -> Hero(pic, unitLine, null, Place.UNIT_BELOW)
+                    else -> null
+                }
+                return h?.takeIf { it.height <= room }
             }
-            val h = when {
-                unitBeside != null && (restPic?.wide(context) ?: 0f) <= beside -> Hero(pic, unitBeside, Place.BESIDE)
-                below && unitBeside != null -> Hero(pic, unitBeside, Place.REST_BELOW)
-                below && restPic == null && unitLine.wide(context) <= inner -> Hero(pic, unitLine, Place.UNIT_BELOW)
-                else -> null
-            }
-            return h?.takeIf { it.height <= room }
+
+            /** The largest number that fits in [room] dp of height, down to [least]. */
+            fun largest(room: Float, below: Boolean, least: Float = HERO.last()) =
+                HERO.asSequence().filter { it >= least }.mapNotNull { hero(it, room, below) }.firstOrNull()
         }
         fun showHero(h: Hero) {
             rv.show(R.id.x_big, k, h.numberPic) { it.text }
@@ -360,43 +384,38 @@ object ExamWidgetRenderer {
                 rv.show(R.id.x_rest_below, k, h.unitPic) { it.text }
             } else {
                 rv.show(R.id.x_unit, k, h.unitPic) { it.text }
-                restPic?.let { rv.show(if (h.place == Place.REST_BELOW) R.id.x_rest_below else R.id.x_rest, k, it) { p -> p.muted } }
+                h.restPic?.let { rv.show(if (h.place == Place.REST_BELOW) R.id.x_rest_below else R.id.x_rest, k, it) { p -> p.muted } }
             }
         }
         val words = "${left.number} ${left.unit}${left.rest?.let { " $it" }.orEmpty()}"
-        // A long number ("3,479,400" seconds) keeps the card down to a smaller size.
-        val longNumber = left.number.length > 4
+        val shown = Count(left)
+        // The page is laid out for the time in days, whatever the unit, so a tap on the time changes only the time:
+        // the label, the card and whether there's a stack stay as they are.
+        val reference = if (unit == CountUnit.DAYS) shown else Count(Countdown.of(Duration.between(at, if (live) next.until else next.from).seconds, live))
 
         var plan: Plan? = null
         var drawn: Drawn? = null
-        var big: Hero? = null
-        for (p in PLANS) {
-            // A label without its date leaves the date nowhere: only the tiny card, which has it, goes without.
-            if (p.label && whenPic == null) continue
+        var heroRoom = 0f
+        if (whenBeside != null || whenBelow != null) for (p in PLANS) {
             val c = card(p.card) ?: continue
-            val top = if (p.label) label.dp(context) + GAP else 0f
-            val least = if (longNumber) LONG_WITH_CARD else p.minHero
-            big = HERO.asSequence().filter { it >= least }.mapNotNull { hero(it, tall - top - GAP - c.height, p.below) }.firstOrNull()
-            if (big != null) { plan = p; drawn = c; break }
+            heroRoom = tall - headH - gap - gap - c.height
+            if (reference.largest(heroRoom, p.below, p.minHero) != null) { plan = p; drawn = c; break }
         }
+        val big = if (plan == null) null else shown.largest(heroRoom, plan.below || shown !== reference)
+            ?: shown.hero(HERO.last(), Float.MAX_VALUE, true)
         if (plan == null || drawn == null || big == null) {
             // Only the time left (2×1), centred: no label, no exam; a tap anywhere on it counts in the next unit.
             hideHead(rv)
             taps.cycle(rv, R.id.x_page)
-            showHero(HERO.asSequence().mapNotNull { hero(it, tall, false) }.firstOrNull()
-                ?: HERO.asSequence().mapNotNull { hero(it, tall, true) }.firstOrNull()
-                ?: Hero(WidgetRenderer.draw(context, left.number, f.sign, HERO.last(), inner), unitLine, Place.UNIT_BELOW))
+            showHero(shown.largest(tall, false) ?: shown.largest(tall, true)
+                ?: Hero(WidgetRenderer.draw(context, left.number, f.sign, HERO.last(), inner), shown.unitLine, null, Place.UNIT_BELOW))
             rv.setContentDescription(R.id.x_page, "${if (live) "Exam now" else "Next exam"}: $words. Tap for other units.")
             return false
         }
 
-        if (plan.label) {
-            rv.show(R.id.x_label, k, label) { it.accentText }
-            whenPic?.let { rv.show(R.id.x_when, k, it) { p -> p.muted } }
-        } else {
-            rv.setViewVisibility(R.id.x_head, View.GONE)
-            rv.setViewLayoutMargin(R.id.x_count, RemoteViews.MARGIN_TOP, 0f, COMPLEX_UNIT_DIP)
-        }
+        rv.show(R.id.x_label, k, label) { it.accentText }
+        whenBeside?.let { rv.show(R.id.x_when, k, it) { p -> p.muted } }
+        whenBelow?.let { rv.show(R.id.x_when_below, k, it) { p -> p.muted } }
         showHero(big)
         val heroH = big.height
         rv.setContentDescription(R.id.x_count, "$words. Tap for other units.")
@@ -419,7 +438,7 @@ object ExamWidgetRenderer {
         }
 
         // The exams after it, as many as fit under the card; the room left over goes below them. A tap on one: its week.
-        var room = tall - (if (plan.label) label.dp(context) + GAP else 0f) - heroH - GAP - drawn.height - 6f
+        var room = tall - headH - gap - heroH - gap - drawn.height - 6f
         val rows = mutableListOf<RemoteViews>()
         for (e in ahead.drop(index + 1)) {
             val c = timetable.courses.firstOrNull { it.code == e.code }
