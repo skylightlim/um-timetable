@@ -130,13 +130,7 @@ object TourScenes {
                     shut()
                     val r = due() ?: return
                     row = r
-                    // With room around the card for its shadow, as the real menu has.
-                    val room = FrameLayout(ui.context).apply {
-                        setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(16))
-                        clipChildren = false
-                        addView(SpectrumScreens.menuCard(ui, R.drawable.ic_close, "Dismiss"))
-                    }
-                    menu = v.menu(room, r)
+                    menu = v.menu(SpectrumScreens.menuRoom(ui, SpectrumScreens.menuCard(ui, SpectrumScreens.dueMenu({}, {}, {}))), r)
                 }
                 fun putBack(fade: Boolean) {
                     flown = false
@@ -171,7 +165,7 @@ object TourScenes {
                     listOf(
                         Beat(Gesture.SWIPE_LEFT, { lying() ?: tab("due") }, rest = 900, press = ::flyOff, moving = ::drag, after = { putBack(fade = true) }),
                         Beat(Gesture.HOLD, { spot(due()) ?: tab("due") }, rest = 300, press = ::open),
-                        Beat(Gesture.TAP, { spot((menu as? FrameLayout)?.getChildAt(0)) }, rest = 1300, press = {
+                        Beat(Gesture.TAP, { spot(((menu as? FrameLayout)?.getChildAt(0) as? ViewGroup)?.getChildAt(0)) }, rest = 1300, press = {
                             shut()
                             row?.animate()?.alpha(0.25f)?.setDuration(220)?.start()
                         }),

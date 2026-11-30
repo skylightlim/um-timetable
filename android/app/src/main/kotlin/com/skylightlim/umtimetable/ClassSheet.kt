@@ -195,6 +195,22 @@ object ClassSheet {
                     setOnClickListener { close { h.showCourse(pageId) } }
                 }, ui.wide(top = 16f))
             }
+            // This class in Google Calendar: the event the app put there, to edit, else a new one to add ([SendOut]).
+            if (session != null) {
+                val there = CalendarExport.added(context) > 0
+                val date = h.dateOf(session.day)
+                sheet.addView(ui.row(gap = 12f).apply {
+                    background = ui.pressable(ui.shape(p.surface2, 12f), 12f)
+                    minimumHeight = ui.dp(48)
+                    setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
+                    addView(ui.text(if (there) "Edit in Google Calendar" else "Add to Google Calendar", 15f, p.text, ui.f.bodySemi), ui.grow())
+                    addView(ui.icon(R.drawable.ic_calendar, p.text, 16f))
+                    setOnClickListener {
+                        Haptics.tick(this)
+                        if (there && h is SpectrumHost) h.withCalendar { SendOut.editClass(context, session, date) } else SendOut.addClass(context, session, date)
+                    }
+                }, ui.wide(top = if (pageId != null) 8f else 16f))
+            }
         }
         fill()
         return sheet

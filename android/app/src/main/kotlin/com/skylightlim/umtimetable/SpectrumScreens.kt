@@ -241,7 +241,8 @@ object SpectrumScreens {
      * What's due, as in redesign 1i (in the app's own fonts): open attendance as a band to tap, then
      * one ruled row per deadline, led by how long is left. Pull down to sync. A swipe left on a row
      * ([SwipeDismiss]), or a long press and its Dismiss, dismisses it: it goes from the list, the reminders
-     * and the widget, into a Dismissed fold at the end, faded, where a long press brings it back.
+     * and the widget, into a Dismissed fold at the end, faded, where a long press brings it back. The long
+     * press also shares it or adds it to Google Calendar ([dueMenu]).
      */
     fun due(
         h: SpectrumHost,
@@ -283,13 +284,18 @@ object SpectrumScreens {
             page.addView(held)
             row.setTag(R.id.tour, Tour.DUE)
             row.setOnLongClickListener { at ->
-                popMenu(ui, at, menuCard(ui, R.drawable.ic_close, "Dismiss"), ::dismiss)
+                val course = courseName(h, items[n].optString("course"), items[n].optString("code"))
+                popMenu(ui, at, dueMenu(::dismiss, { SendOut.shareDue(ui.context, items[n], course) }) { SendOut.addDue(ui.context, items[n], course) })
                 true
             }
         }
         if (dismissed.isNotEmpty()) page.addView(dismissedFold(h, dismissed, now), ui.wide(top = if (items.isEmpty()) 0f else 18f))
         return page
     }
+
+    /** What a long press on a deadline offers. */
+    fun dueMenu(dismiss: () -> Unit, share: () -> Unit, add: () -> Unit) =
+        listOf(Choice(R.drawable.ic_close, "Dismiss", dismiss), Choice(R.drawable.ic_share, "Share", share), Choice(R.drawable.ic_calendar, "Add to Google Calendar", add))
 
     /** The deadlines dismissed from Due, folded under "Dismissed · 2": faded rows a long press brings back. */
     private fun dismissedFold(h: SpectrumHost, items: List<JSONObject>, now: Long): View {
@@ -303,12 +309,12 @@ object SpectrumScreens {
             if (n > 0) list.addView(rule(ui))
             list.addView(dueRow(h, i, now, faded = true).apply {
                 setOnLongClickListener { at ->
-                    popMenu(ui, at, menuCard(ui, R.drawable.ic_repeat, "Bring back")) {
+                    popMenu(ui, at, listOf(Choice(R.drawable.ic_repeat, "Bring back") {
                         SpectrumStore.dismissDue(ui.context, i, gone = false)
                         Reminders.schedule(ui.context)
                         TimetableWidget.updateAll(ui.context)
                         h.redraw()
-                    }
+                    }))
                     true
                 }
             })
@@ -635,7 +641,10 @@ object SpectrumScreens {
         }
     }
 
-    /** A post as a ruled row: when, subject and author; tapping it opens its text and files in place. */
+    /**
+     * A post as a ruled row: when, subject and author; tapping it opens its text and files in place, and a long
+     * press shares it or adds it to Google Calendar ([SendOut]).
+     */
     private fun newsRow(h: SpectrumHost, a: JSONObject): View {
         val ui = h.ui
         val key = "news-open-${a.getInt("id")}"
@@ -655,6 +664,15 @@ object SpectrumScreens {
                 val open = h.expanded.add(key) || !h.expanded.remove(key)
                 body.visibility = if (open) View.VISIBLE else View.GONE
                 Motion.turn(chevron, open)
+            }
+            isHapticFeedbackEnabled = false // the menu's own vibration instead
+            setOnLongClickListener { at ->
+                val course = courseName(h, a.optString("course"), a.optString("code"))
+                popMenu(ui, at, listOf(
+                    Choice(R.drawable.ic_share, "Share") { SendOut.shareNews(ui.context, a, course) },
+                    Choice(R.drawable.ic_calendar, "Add to Google Calendar") { SendOut.addNews(ui.context, a, course) },
+                ))
+                true
             }
         }
         return ui.column().apply {
@@ -1217,50 +1235,86 @@ object SpectrumScreens {
         return at + 1
     }
 
-    /** [pinMenu]'s card: a pin and "Pin to top", or an outline pin and "Unpin". */
-    fun pinCard(ui: Ui, pinned: Boolean) = menuCard(ui, if (pinned) R.drawable.ic_pin else R.drawable.ic_pin_on, if (pinned) "Unpin" else "Pin to top")
+    /** One thing a long press offers ([popMenu]): an icon in the accent, what it does, and doing it. */
+    class Choice(val icon: Int, val label: String, val action: () -> Unit)
 
-    /** A long press's one-choice card ([popMenu]): an icon in the accent and what it does. */
-    fun menuCard(ui: Ui, icon: Int, label: String) = ui.row(gap = 10f).apply {
-        background = ui.pressable(ui.shape(ui.p.surface, 14f, ui.p.line), 14f)
+    /** [pinMenu]'s choice: a pin and "Pin to top", or an outline pin and "Unpin". */
+    fun pinChoice(pinned: Boolean, toggle: () -> Unit = {}) =
+        Choice(if (pinned) R.drawable.ic_pin else R.drawable.ic_pin_on, if (pinned) "Unpin" else "Pin to top", toggle)
+
+    /** A long press's card ([popMenu]): its [choices] as rows, a line between them; [pick] gets the one tapped. */
+    fun menuCard(ui: Ui, choices: List<Choice>, pick: (Choice) -> Unit = {}) = ui.column().apply {
+        background = ui.shape(ui.p.surface, 14f, ui.p.line)
+        clipToOutline = true // the rows' ripples keep to the rounded corners
         elevation = ui.dp(10f).toFloat()
-        setPadding(ui.dp(14), ui.dp(12), ui.dp(18), ui.dp(12))
-        addView(ui.icon(icon, ui.p.accentText, 18f))
-        addView(ui.text(label, 15f, ui.p.text, ui.f.bodySemi))
+        for ((n, choice) in choices.withIndex()) {
+            if (n > 0) addView(rule(ui))
+            addView(ui.row(gap = 10f).apply {
+                minimumHeight = ui.dp(48)
+                background = ui.pressable(ui.shape(Color.TRANSPARENT, 0f), 0f)
+                setPadding(ui.dp(14), ui.dp(12), ui.dp(18), ui.dp(12))
+                addView(ui.icon(choice.icon, ui.p.accentText, 18f))
+                addView(ui.text(choice.label, 15f, ui.p.text, ui.f.bodySemi))
+                setOnClickListener { pick(choice) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
     }
 
     /**
      * What a long press on a section's name offers: "Pin to top", or "Unpin" for a pinned one ([popMenu]).
      */
-    private fun pinMenu(ui: Ui, heading: View, pinned: Boolean, toggle: () -> Unit) = popMenu(ui, heading, pinCard(ui, pinned), toggle)
+    private fun pinMenu(ui: Ui, heading: View, pinned: Boolean, toggle: () -> Unit) = popMenu(ui, heading, listOf(pinChoice(pinned, toggle)))
 
     /**
-     * [card] (a [menuCard]) on a small popup that grows out of [heading], what was long pressed, with a
-     * vibration as it comes up. A tap on it runs [action]; a tap anywhere else puts it away.
+     * [card] (a [menuCard]) with room around it for its shadow, which the popup's window would otherwise cut. The
+     * room is padding, and padding clips what's in it unless told not to: the shadow was cut to the card's own
+     * square, grey corners round a rounded card.
      */
-    private fun popMenu(ui: Ui, heading: View, card: View, action: () -> Unit) {
-        // Room around the card for its shadow, which the popup's window would otherwise cut.
-        val room = FrameLayout(ui.context).apply {
-            setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(16))
-            clipChildren = false
-            addView(card)
+    fun menuRoom(ui: Ui, card: View) = FrameLayout(ui.context).apply {
+        setPadding(ui.dp(MENU_SIDE), ui.dp(MENU_TOP), ui.dp(MENU_SIDE), ui.dp(MENU_FOOT))
+        clipChildren = false
+        clipToPadding = false
+        // As wide as its widest row: measured with room to spare, the lines between the rows take all of it.
+        card.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        addView(card, FrameLayout.LayoutParams(card.measuredWidth, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    /** The room [menuRoom] leaves (dp): the shadow falls below the card. */
+    const val MENU_SIDE = 20f
+    const val MENU_TOP = 12f
+    const val MENU_FOOT = 28f
+
+    /**
+     * A [menuCard] of [choices] on a small popup that grows out of [heading], what was long pressed, with a vibration
+     * as it comes up: under it, or over it where there's no room under it. A tap on one does it; a tap anywhere else
+     * puts the card away.
+     */
+    private fun popMenu(ui: Ui, heading: View, choices: List<Choice>) {
+        lateinit var popup: android.widget.PopupWindow
+        val card = menuCard(ui, choices) { choice ->
+            Haptics.tick(heading)
+            popup.dismiss()
+            choice.action()
         }
-        val popup = android.widget.PopupWindow(room, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
+        val room = menuRoom(ui, card)
+        popup = android.widget.PopupWindow(room, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             isOutsideTouchable = true
             elevation = 0f
             animationStyle = 0
+            isClippingEnabled = false // placed below, with its room past the screen's edge if need be
         }
-        card.setOnClickListener {
-            Haptics.tick(card)
-            popup.dismiss()
-            action()
-        }
+        room.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val at = IntArray(2).also(heading::getLocationInWindow)
+        val tall = card.measuredHeight
+        val screen = heading.rootView.height - ui.dp(32)
+        val over = at[1] + heading.height + tall > screen
+        val top = (if (over) at[1] - tall else at[1] + heading.height - ui.dp(2)).coerceIn(ui.dp(32), maxOf(ui.dp(32), screen - tall))
         Haptics.threshold(heading, true)
-        popup.showAsDropDown(heading, -ui.dp(12), -ui.dp(6))
+        popup.showAtLocation(heading, Gravity.NO_GRAVITY, at[0] - ui.dp(MENU_SIDE), top - ui.dp(MENU_TOP))
         if (!Motion.enabled) return
         card.pivotX = 0f
-        card.pivotY = 0f
+        card.pivotY = if (over) tall.toFloat() else 0f
         card.scaleX = 0.8f
         card.scaleY = 0.8f
         card.alpha = 0f

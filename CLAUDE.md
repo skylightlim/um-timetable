@@ -59,6 +59,8 @@ They often have the app open, or are on a video call shown in picture-in-picture
     are in its KDoc. A still can't show motion: frame sheets (scene, duel, duelloop, tabicons) and poses
     (`--ef hopAt`, `--ei boxDay/boxAt`, `--ei weekShift`) stand in, and the report says what still needs a
     try by hand.
+  - Those drawings have no shadows (no phone graphics). `--ei hold N` with a page draws it on a hidden display
+    instead, its Nth long press taken and the popup over it, as the phone really draws it (`held-<view>.png`).
   - `--ei bench N` logs build, layout and draw times per page and for a week swipe (logcat `bench`).
     Time the **benchmark** build (`assembleBenchmark`: release code plus these tools, then
     `compile -m speed -f`), not debug: a debug build runs the app's code in the interpreter, about 2×

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A calendar's page with its two rings (Lucide's "calendar", ISC licence): Google Calendar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M8,2 v4 M16,2 v4 M5,4 h14 a2,2 0 0,1 2,2 v13 a2,2 0 0,1 -2,2 h-14 a2,2 0 0,1 -2,-2 v-13 a2,2 0 0,1 2,-2 z M3,10 h18" android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

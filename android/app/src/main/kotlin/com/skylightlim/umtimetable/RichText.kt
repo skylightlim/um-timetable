@@ -36,7 +36,7 @@ import java.util.concurrent.Executors
  * native side with the token (cached on the phone).
  */
 object RichText {
-    private val DROP = Regex("""(?is)<(script|style|iframe|object|embed|noscript|template|svg|math|form|select|textarea|button|video|audio|canvas)\b.*?</\1\s*>""")
+    internal val DROP = Regex("""(?is)<(script|style|iframe|object|embed|noscript|template|svg|math|form|select|textarea|button|video|audio|canvas)\b.*?</\1\s*>""")
     private val BLANK_RUNS = Regex("""\n[\s​ ]*\n(?:[\s​ ]*\n)+""")
     private val IMG = Regex("(?i)<img")
     private val loader = Executors.newFixedThreadPool(3)

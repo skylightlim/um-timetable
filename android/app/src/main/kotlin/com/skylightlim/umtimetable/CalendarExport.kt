@@ -4,6 +4,7 @@ import android.content.ContentProviderOperation
 import android.content.Context
 import android.provider.CalendarContract
 import org.json.JSONArray
+import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -23,9 +24,14 @@ object CalendarExport {
     /** A calendar the user can add to: its id, name and account. */
     data class Calendar(val id: Long, val name: String, val account: String, val google: Boolean, val primary: Boolean)
 
-    private fun ids(c: Context): List<Long> = runCatching {
-        JSONArray(uiPrefs(c).getString(IDS, "[]")).let { a -> (0 until a.length()).map { a.getLong(it) } }
+    /** The app's events: each one's id, and what it is ([Event.key]; null for one 1.14.0 added, which kept ids only). */
+    private fun kept(c: Context): List<Pair<Long, String?>> = runCatching {
+        JSONArray(uiPrefs(c).getString(IDS, "[]")).let { a ->
+            (0 until a.length()).map { i -> a.optJSONObject(i)?.let { it.getLong("id") to it.getString("k") } ?: (a.getLong(i) to null) }
+        }
     }.getOrDefault(emptyList())
+
+    private fun ids(c: Context): List<Long> = kept(c).map { it.first }
 
     /** How many events the app has put in a calendar (0: none, or removed). */
     fun added(c: Context) = ids(c).size
@@ -69,8 +75,42 @@ object CalendarExport {
         return gone
     }
 
-    /** One event to add: when, what and where. */
-    internal data class Event(val date: LocalDate, val start: Int, val end: Int, val title: String, val place: String, val note: String)
+    /** One event to add: when, what and where, and [key], what it is (a class of [ClassEdits.key] or an exam, on its day). */
+    internal data class Event(val date: LocalDate, val start: Int, val end: Int, val title: String, val place: String, val note: String, val key: String)
+
+    private fun key(s: Session, date: LocalDate) = "${ClassEdits.key(s)}@$date"
+
+    /** The days of the class [s] from [from] on, to the semester's last week of teaching (or [WEEKS] weeks without UM's calendar). */
+    internal fun days(s: Session, from: LocalDate): List<LocalDate> {
+        val until = AcademicCalendar.semesterEnd(from) ?: from.plusWeeks(WEEKS)
+        val first = from.plusDays(((s.day - from.dayOfWeek.value + 7) % 7).toLong())
+        return generateSequence(first) { it.plusWeeks(1) }.takeWhile { !it.isAfter(until) }.filter { !dayOff(it) }.toList()
+    }
+
+    /**
+     * The app's event of the class [s] on its first day from [from] on that has one, or null. Needs the calendar
+     * permission. An event moved in the calendar is still found; one deleted there isn't.
+     */
+    fun find(c: Context, s: Session, from: LocalDate): Long? {
+        val kept = kept(c)
+        if (kept.isEmpty()) return null
+        fun there(selection: String, vararg args: String): List<Long> = c.contentResolver.query(
+            CalendarContract.Events.CONTENT_URI, arrayOf(CalendarContract.Events._ID),
+            "${CalendarContract.Events.DELETED} = 0 AND ${CalendarContract.Events.DESCRIPTION} LIKE ? AND $selection", arrayOf("%${mark(c)}%", *args), null,
+        )?.use { q -> buildList { while (q.moveToNext()) add(q.getLong(0)) } }.orEmpty()
+        val old = kept.filter { it.second == null }.map { it.first }.toSet()
+        for (date in days(s, from)) {
+            val k = key(s, date)
+            kept.firstOrNull { it.second == k }?.let { (id, _) -> there("${CalendarContract.Events._ID} = ?", "$id").firstOrNull()?.let { return it } }
+            // One that 1.14.0 added: by its time and name.
+            if (old.isEmpty()) continue
+            val at = date.atStartOfDay(ZoneId.systemDefault()).plusMinutes(s.start.toLong()).toInstant().toEpochMilli()
+            there("${CalendarContract.Events.DTSTART} = ? AND ${CalendarContract.Events.TITLE} = ?", "$at", title(s)).firstOrNull { it in old }?.let { return it }
+        }
+        return null
+    }
+
+    private fun title(s: Session) = "${s.course.name} · ${s.type}"
 
     /**
      * What goes in on [today]: each class on each of its days to the semester's last week of teaching (or [WEEKS]
@@ -83,13 +123,13 @@ object CalendarExport {
         while (!date.isAfter(until)) {
             if (!dayOff(date)) for (s in tt.day(date.dayOfWeek.value % 7)) {
                 val note = listOfNotNull("${s.course.code} · Occ ${s.course.occ}", s.lecturer).joinToString(" · ")
-                out += Event(date, s.start, s.end, "${s.course.name} · ${s.type}", s.roomName ?: s.room, note)
+                out += Event(date, s.start, s.end, title(s), s.roomName ?: s.room, note, key(s, date))
             }
             date = date.plusDays(1)
         }
         for (e in exams.filter { !it.date.isBefore(today) }) {
             val course = tt.courses.firstOrNull { it.code == e.code }
-            out += Event(e.date, e.start, e.end, "Exam · ${course?.name ?: e.code}", MayaImport.roomName(e.room), listOf(e.code, e.note).filter { it.isNotEmpty() }.joinToString(" · "))
+            out += Event(e.date, e.start, e.end, "Exam · ${course?.name ?: e.code}", MayaImport.roomName(e.room), listOf(e.code, e.note).filter { it.isNotEmpty() }.joinToString(" · "), "exam|${e.code}@${e.date}")
         }
         return out
     }
@@ -112,8 +152,10 @@ object CalendarExport {
                 .withValue(CalendarContract.Events.EVENT_TIMEZONE, zone.id)
                 .build()
         })
-        val ids = c.contentResolver.applyBatch(CalendarContract.AUTHORITY, ops).mapNotNull { it.uri?.lastPathSegment?.toLongOrNull() }
-        uiPrefs(c).edit().putString(IDS, JSONArray(ids).toString()).putLong(CALENDAR, calendar.id).apply()
+        val kept = c.contentResolver.applyBatch(CalendarContract.AUTHORITY, ops).mapIndexedNotNull { i, r ->
+            r.uri?.lastPathSegment?.toLongOrNull()?.let { JSONObject().put("id", it).put("k", events[i].key) }
+        }
+        uiPrefs(c).edit().putString(IDS, JSONArray(kept).toString()).putLong(CALENDAR, calendar.id).apply()
         val exams = events.count { it.title.startsWith("Exam · ") }
         return (events.size - exams) to exams
     }

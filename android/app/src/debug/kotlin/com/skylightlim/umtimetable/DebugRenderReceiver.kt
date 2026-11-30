@@ -29,6 +29,9 @@ import java.io.File
  * --ez fresh true with a course marks three of its activities New for this render (the New button by the code).
  * view files with --ez sample true draws made-up marks for the first three courses instead of the synced
  * ones (to check the mark cards while Spectrum has none); --ez open true shows them.
+ * --ei hold N (with any page): on a hidden display of the app's own, the page's Nth thing that takes a long press
+ * (0 first; selectable text aside) held, and what comes up drawn over it as the phone draws it, shadows and all
+ * (held-<view>.png). The only drawing with shadows: the rest are drawn without the phone's graphics.
  * view due with --ez sample true draws made-up deadlines (late, minutes, hours, days) and attendance
  * (open, about to open, not in Spectrum's calendar).
  * --ef fontScale 1.3 draws at a larger system font size (this render only).
@@ -147,7 +150,7 @@ class DebugRenderReceiver : BroadcastReceiver() {
             // The card a long press on a course page's section name brings up (--ez pinned true: "Unpin").
             "pinmenu" -> FrameLayout(c).apply {
                 setPadding(host.ui.dp(16), host.ui.dp(16), host.ui.dp(16), host.ui.dp(24))
-                addView(SpectrumScreens.pinCard(host.ui, intent.getBooleanExtra("pinned", false)), FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+                addView(SpectrumScreens.menuCard(host.ui, listOf(SpectrumScreens.pinChoice(intent.getBooleanExtra("pinned", false)))), FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
             }
             "due" -> if (intent.getBooleanExtra("sample", false)) sampleDue(context, host) else SpectrumScreens.due(host)
             "files" -> if (intent.getBooleanExtra("sample", false)) SpectrumScreens.courses(host, sampleGrades(context)) else SpectrumScreens.courses(host)
@@ -210,6 +213,7 @@ class DebugRenderReceiver : BroadcastReceiver() {
         frame.layout(0, 0, frame.measuredWidth, frame.measuredHeight)
         // --ez bounds true: every view's place and size (and a text's baseline) in logcat, as "bounds".
         if (intent.getBooleanExtra("bounds", false)) logBounds(frame, 0)
+        if (intent.hasExtra("hold")) return held(context, frame, view, dark, intent.getIntExtra("hold", 0))
         // Week with --ez sample true --ei boxDay D --ei boxAt MIN: the selection box waiting there (taken or free).
         if (intent.hasExtra("boxDay")) {
             fun grid(v: View): WeekGrid? = v as? WeekGrid ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { grid(g.getChildAt(it)) } }
@@ -396,6 +400,40 @@ class DebugRenderReceiver : BroadcastReceiver() {
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ drawNow(); pending.finish() }, 1500)
             } else drawNow()
         }
+    }
+
+    /** [page] shown on a hidden display, its [n]th long press taken, and the display's picture saved (see --ei hold). */
+    private fun held(context: Context, page: View, view: String, dark: Boolean, n: Int) {
+        val m = context.resources.displayMetrics
+        val reader = android.media.ImageReader.newInstance(m.widthPixels, m.heightPixels, android.graphics.PixelFormat.RGBA_8888, 3)
+        val display = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+            .createVirtualDisplay("debug-held", m.widthPixels, m.heightPixels, m.densityDpi, reader.surface, android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY)
+        val show = android.app.Presentation(page.context, display.display, android.R.style.Theme_Material_Light_NoActionBar_Fullscreen)
+        page.background?.let { show.window?.setBackgroundDrawable(it.constantState?.newDrawable()) }
+        show.setContentView(page, android.view.ViewGroup.LayoutParams(m.widthPixels, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        show.show()
+        val pending = goAsync()
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        main.postDelayed({
+            fun longs(v: View): List<View> = (if (v.isLongClickable && v !is android.widget.TextView) listOf(v) else emptyList()) +
+                ((v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).flatMap { longs(g.getChildAt(it)) } }.orEmpty())
+            val all = longs(page).filter { it.isShown }
+            Log.i("UMTimetable", "debug held: ${all.size} take a long press; ${n}: ${all.getOrNull(n)?.performLongClick()}")
+            main.postDelayed({
+                var last: android.media.Image? = null
+                while (true) last = reader.acquireNextImage()?.also { last?.close() } ?: break
+                last?.use { image ->
+                    val plane = image.planes[0]
+                    val wide = Bitmap.createBitmap(plane.rowStride / plane.pixelStride, image.height, Bitmap.Config.ARGB_8888)
+                    wide.copyPixelsFromBuffer(plane.buffer)
+                    save(context, Bitmap.createBitmap(wide, 0, 0, image.width, image.height), "held-$view${if (dark) "-dark" else ""}")
+                } ?: Log.i("UMTimetable", "debug held: nothing drawn")
+                show.dismiss()
+                display.release()
+                reader.close()
+                pending.finish()
+            }, 1200)
+        }, 900)
     }
 
     private fun logBounds(v: View, depth: Int) {

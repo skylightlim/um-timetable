@@ -21,7 +21,7 @@ import kotlin.concurrent.thread
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es automark picture --es file qr.png
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es signin check
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es sync full
- *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es calendar try
+ *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es calendar try|find
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es haptic tick|back|cross|uncross
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es fake signin
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es mayaSite http://localhost:8765/
@@ -130,6 +130,13 @@ class DebugSpectrumReceiver : BroadcastReceiver() {
         // --es feedback files: Send feedback's attachments written (cache/feedback), not sent: logged as "feedback:".
         if (intent.getStringExtra("feedback") == "files") {
             Feedback.prepare(c).forEach { f -> Log.i("UMTimetable", "feedback: ${f.name} ${f.length()} bytes, ${f.readLines().size} lines") }
+            return
+        }
+        // --es calendar find: which of the timetable's classes have an event of the app's in the calendar (read only), as
+        // the class sheet's Edit in Google Calendar looks for them: logged as "calendar find".
+        if (intent.getStringExtra("calendar") == "find") {
+            val found = Timetable.load(c).sessions.map { s -> runCatching { CalendarExport.find(c, s, java.time.LocalDate.now()) }.getOrElse { "failed: $it" } }
+            Log.i("UMTimetable", "calendar find: ${CalendarExport.added(c)} events kept; ${found.count { it is Long }} of ${found.size} classes found, ${found.toSet().size} different${found.filterIsInstance<String>().firstOrNull()?.let { "; $it" }.orEmpty()}")
             return
         }
         // --es calendar try: CalendarExport in a hidden calendar of its own on the phone (local, never synced), deleted
@@ -285,7 +292,9 @@ class DebugSpectrumReceiver : BroadcastReceiver() {
     /** See --es calendar try: added, updated, one event made someone else's (left alone), removed, the calendar deleted. */
     private fun tryCalendar(c: Context) {
         val prefs = uiPrefs(c)
-        check(CalendarExport.added(c) == 0) { "the app has events in a real calendar; not touched" }
+        // The ids of the events in the user's own calendar, set aside (nothing here sees them) and put back after.
+        val own = prefs.getString("calendarEvents", "[]")
+        prefs.edit().putString("calendarEvents", "[]").commit()
         val lastCalendar = if (prefs.contains("calendarId")) prefs.getLong("calendarId", -1) else null
         val type = android.provider.CalendarContract.ACCOUNT_TYPE_LOCAL
         fun mine(uri: android.net.Uri) = uri.buildUpon()
@@ -307,6 +316,8 @@ class DebugSpectrumReceiver : BroadcastReceiver() {
             val put = CalendarExport.put(c, cal)
             val first = rows()
             Log.i("UMTimetable", "calendar try: put $put in ${System.currentTimeMillis() - t0} ms, ${first.size} rows, ${first.first().second} to ${first.last().second}, ${first.count { dayOff(it.second) }} on days off (exams)")
+            val found = Timetable.load(c).sessions.map { CalendarExport.find(c, it, java.time.LocalDate.now()) }
+            Log.i("UMTimetable", "calendar try: ${found.count { it != null }} of ${found.size} classes found, ${found.toSet().size} different, all in this calendar ${found.filterNotNull().all { it in first.map { r -> r.first } }}")
             val again = CalendarExport.put(c, cal)
             Log.i("UMTimetable", "calendar try: updated $again, ${rows().size} rows")
             c.contentResolver.update(android.content.ContentUris.withAppendedId(events, rows().first().first), android.content.ContentValues().apply { put("description", "someone else's") }, null, null)
@@ -314,7 +325,7 @@ class DebugSpectrumReceiver : BroadcastReceiver() {
         } finally {
             c.contentResolver.delete(mine(android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Calendars.CONTENT_URI, id)), null, null)
             Log.i("UMTimetable", "calendar try: calendar deleted, ${rows().size} rows")
-            prefs.edit().putString("calendarEvents", "[]").apply { if (lastCalendar == null) remove("calendarId") else putLong("calendarId", lastCalendar) }.apply()
+            prefs.edit().putString("calendarEvents", own).apply { if (lastCalendar == null) remove("calendarId") else putLong("calendarId", lastCalendar) }.commit()
         }
     }
 }

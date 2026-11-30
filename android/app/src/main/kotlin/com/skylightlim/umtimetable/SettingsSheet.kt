@@ -264,7 +264,7 @@ object SettingsSheet {
             h.withCalendar {
                 if (CalendarExport.added(context) == 0) return@withCalendar choose()
                 android.app.AlertDialog.Builder(context).setTitle("Your classes and exams are in your calendar")
-                    .setMessage("Update them after a new timetable or exams, or take them out.")
+                    .setMessage("Update them after a new timetable or exams, or take them out. Either way, changes you made to them in the calendar go.")
                     .setPositiveButton("Update") { _, _ -> CalendarExport.lastCalendar(context)?.let(::put) ?: choose() }
                     .setNeutralButton("Remove") { _, _ -> work("Couldn't take them out") { "Took out ${CalendarExport.remove(context.applicationContext)} events." } }
                     .setNegativeButton("Cancel", null).show()

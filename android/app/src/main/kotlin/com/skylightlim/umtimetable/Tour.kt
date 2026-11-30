@@ -510,8 +510,9 @@ class TourView(
         val a = IntArray(2).also(under::getLocationInWindow)
         val me = IntArray(2).also(this::getLocationInWindow)
         stage.addView(v, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
-            leftMargin = a[0] - me[0]
-            topMargin = a[1] - me[1] + under.height - ui.dp(6)
+            // Its card where the real menu's is: the room for its shadow ([SpectrumScreens.menuRoom]) goes past.
+            leftMargin = a[0] - me[0] - v.paddingLeft
+            topMargin = a[1] - me[1] + under.height - ui.dp(2) - v.paddingTop
         })
         pop(v, 0f)
         return v
