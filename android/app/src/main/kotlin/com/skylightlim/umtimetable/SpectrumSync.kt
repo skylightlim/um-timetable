@@ -1001,6 +1001,7 @@ class SpectrumAlarmReceiver : BroadcastReceiver() {
                     ACTION_PLAN -> PlanReminders.fire(c)
                     ACTION_CLASS -> ClassReminders.fire(c)
                     ACTION_AUTOMARK -> AutoAttendance.fire(c, intent.getStringExtra(AutoAttendanceService.EXTRA_DRY))
+                    ACTION_SIGNIN -> SignInCheck.fire(c)
                     Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
                         Reminders.schedule(c)
                         AttendanceWatch.schedule(c)
@@ -1019,6 +1020,7 @@ class SpectrumAlarmReceiver : BroadcastReceiver() {
         const val ACTION_PLAN = "com.skylightlim.umtimetable.PLAN_REMINDER"
         const val ACTION_AUTOMARK = "com.skylightlim.umtimetable.AUTO_ATTENDANCE"
         const val ACTION_CLASS = "com.skylightlim.umtimetable.CLASS_REMINDER"
+        const val ACTION_SIGNIN = "com.skylightlim.umtimetable.SIGNIN_CHECK"
 
         fun intent(c: Context, action: String): PendingIntent = PendingIntent.getBroadcast(
             c, action.hashCode(),

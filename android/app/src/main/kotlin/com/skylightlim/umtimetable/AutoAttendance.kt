@@ -91,7 +91,7 @@ object AutoAttendance {
      * The classes to mark on [date]: none on a holiday or in a week without classes. A course whose
      * occurrence the user changed is marked at its Spectrum occurrence's classes ([Timetable.attendance]).
      */
-    private fun classes(c: Context, date: LocalDate): List<Session> =
+    internal fun classes(c: Context, date: LocalDate): List<Session> =
         if (Holidays.on(date) != null || weekOff(date) != null) emptyList() else Timetable.load(c).attendanceDay(date.dayOfWeek.value % 7)
 
     /** The tries of class [s] on the day starting at [dayStart], as times, all before it ends. */
@@ -103,6 +103,7 @@ object AutoAttendance {
      */
     @Synchronized
     fun schedule(c: Context) {
+        SignInCheck.schedule(c) // the evening before a class day: still signed in?
         val am = c.getSystemService(AlarmManager::class.java)
         val pi = SpectrumAlarmReceiver.intent(c, SpectrumAlarmReceiver.ACTION_AUTOMARK)
         if (!enabled(c) || !SpectrumStore.signedIn(c)) {
@@ -562,10 +563,11 @@ class AutoAttendanceService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Notify.channels(this)
+        val check = intent?.getBooleanExtra(EXTRA_CHECK, false) == true
         val n = Notification.Builder(this, Notify.MARKING)
             .setSmallIcon(R.drawable.ic_notify)
             .setColor(Scheme.load(this).dark.first)
-            .setContentTitle("Marking your attendance")
+            .setContentTitle(if (check) "Checking your Spectrum sign-in" else "Marking your attendance")
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE) else startForeground(ID, n)
@@ -573,7 +575,8 @@ class AutoAttendanceService : Service() {
         val c = applicationContext
         thread {
             try {
-                if (dry != null) AttendanceLog.add(c, "dry run: ${AutoAttendance.conditions(c)}; ${AutoAttendance.mark(c, dry, dry = true)}")
+                if (check) SignInCheck.run(c)
+                else if (dry != null) AttendanceLog.add(c, "dry run: ${AutoAttendance.conditions(c)}; ${AutoAttendance.mark(c, dry, dry = true)}")
                 else AutoAttendance.run(c)
             } catch (e: Exception) {
                 AttendanceLog.add(c, "run failed: $e")
@@ -592,6 +595,8 @@ class AutoAttendanceService : Service() {
 
     companion object {
         const val EXTRA_DRY = "dry"
+        /** The evening's sign-in check ([SignInCheck]) instead of marking. */
+        const val EXTRA_CHECK = "check"
         private const val ID = 3103
     }
 }

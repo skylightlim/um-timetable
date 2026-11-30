@@ -19,6 +19,7 @@ import kotlin.concurrent.thread
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es automark dry [--ei cmid N]
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es automark alarm [--ei cmid N]
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es automark picture --es file qr.png
+ *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es signin check
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es sync full
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es haptic tick|back|cross|uncross
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es fake signin
@@ -123,6 +124,12 @@ class DebugSpectrumReceiver : BroadcastReceiver() {
                 else -> Haptics.tick(v)
             }
             Log.i("UMTimetable", "debug: haptic $kind at ${Haptics.level(c)}")
+            return
+        }
+        // --es signin check: the evening's sign-in check now, as its alarm runs it (logged as "sign-in check: …" in
+        // the attendance log; a notification only when Microsoft wants the user).
+        if (intent.getStringExtra("signin") == "check") {
+            SignInCheck.fire(context)
             return
         }
         // --es automark dry [--ei cmid N]: what auto attendance would find on an attendance activity's page

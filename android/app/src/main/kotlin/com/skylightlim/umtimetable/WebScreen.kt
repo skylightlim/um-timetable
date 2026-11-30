@@ -56,6 +56,8 @@ abstract class WebScreen : Activity() {
     /** The loading sweep: VISIBLE while a page loads, INVISIBLE otherwise. */
     protected lateinit var progress: View
     private lateinit var bar: WebBar
+    /** On Microsoft's sign-in pages: to say Yes to "Stay signed in?" ([staySignedIn]). */
+    private lateinit var hint: TextView
     private var presser: Motion.Presser? = null
 
     // On Android 16+ onBackPressed() is no longer called; step back through web history with a
@@ -94,10 +96,16 @@ abstract class WebScreen : Activity() {
         // Microsoft's sign-in and TimeEdit's token check use cookies across sites.
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 
+        hint = ui.text("When Microsoft asks “Stay signed in?”, tap Yes: the app stays signed in, and auto attendance can mark you without asking.", 13f, p.text).apply {
+            setBackgroundColor(Palette.mix(p.accent, p.surface, 0.16f))
+            setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
+            visibility = View.GONE
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(p.ground)
             addView(bar.view)
+            addView(hint, LinearLayout.LayoutParams(-1, -2))
             addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         presser = Motion.Presser(root)
@@ -146,6 +154,15 @@ abstract class WebScreen : Activity() {
             startActivity(intent)
         }
         return true
+    }
+
+    /**
+     * On Microsoft's sign-in, the hint: saying Yes to "Stay signed in?" keeps Microsoft's sign-in for months, and
+     * auto attendance's hidden page signs Spectrum in again through it by itself ([SignInCheck]). A new user is told
+     * so on their first sign-in, and anyone signing in again.
+     */
+    private fun staySignedIn(url: String) {
+        hint.visibility = if (hostIn(Uri.parse(url).host, "microsoftonline.com", "live.com")) View.VISIBLE else View.GONE
     }
 
     protected open fun pageStarted(url: String) = Unit
@@ -202,6 +219,7 @@ abstract class WebScreen : Activity() {
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             progress.visibility = View.VISIBLE
+            staySignedIn(url)
             pageStarted(url)
         }
 
@@ -209,6 +227,7 @@ abstract class WebScreen : Activity() {
 
         override fun onPageFinished(view: WebView, url: String) {
             progress.visibility = View.INVISIBLE
+            staySignedIn(url)
             updateHistoryBack()
             pageFinished(url)
             bar.nudgeClose()
