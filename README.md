@@ -30,7 +30,8 @@ Aplikasi jadual waktu tidak rasmi untuk pelajar UM · 马来亚大学学生的�
 | **Never miss a deadline** | Every Spectrum deadline in one list, counting down. Swipe one left to dismiss it. |
 | **Keep up with each course** | News, marks, files and links, without digging through Spectrum. |
 | **Get reminded** | Notifications for deadlines, marks, news, new slides and notes, and your classes. |
-| **Check it at a glance** | A home-screen widget with your next class and your week. |
+| **Check it at a glance** | Home-screen widgets: your next class and your week, and a countdown to your next exam. |
+| **In your calendar** | One tap puts your classes and exams in Google Calendar, and another takes them out. |
 | **Make it yours** | Gold, Blue, Red or Pastel themes, light and dark. |
 | **Learn it in a minute** | A short tour on first launch plays out each gesture with a finger; open it again from Settings › App tour. |
 
@@ -70,11 +71,12 @@ New versions show up as an update card inside the app, so you only do this once.
 
 ## Your privacy
 
-There's **no server** behind this app: nothing about you is sent to the project, and there are no ads or analytics.
+There's **no server** behind this app: nothing about you is sent to the project unless you send feedback yourself, and there are no ads or analytics.
 
 - **Your password:** you type it on Microsoft's own sign-in page, and the app doesn't read or save it. It keeps only a sign-in token, encrypted on your phone.
 - **Your data:** your timetable, marks and news are stored on your phone only.
 - **Who the app talks to:** Microsoft to sign in; UM's Spectrum and TimeEdit for your information (and MAYA, only if you choose to import from it or get your exams from it); GitHub to check for updates.
+- **Send feedback** (in Settings) opens your own email app with the app's logs attached, sign-in tokens and passwords taken out. You see them before you send, and nothing goes unless you do.
 - **Signing out** deletes everything the app saved.
 
 The code is all here, so anyone can check.
