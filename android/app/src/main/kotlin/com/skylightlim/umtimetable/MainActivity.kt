@@ -181,6 +181,7 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
         view = viewOf(intent.getStringExtra(EXTRA_VIEW)) ?: viewOf(uiPrefs(this).getString("view", "day")) ?: "day"
         intent.getIntExtra(EXTRA_COURSE, 0).takeIf { it > 0 }?.let { view = "files"; openCourse = it }
         intent.getIntExtra(EXTRA_FOLD, 0).takeIf { it > 0 }?.let { view = "files"; openFold(it) }
+        weekOfExtra(intent)?.let { view = "week"; weekShift = weeksTo(it) }
         buildShell()
         render()
         val firstRun = !SpectrumStore.signedIn(this) && timetable.sessions.isEmpty()
@@ -200,6 +201,7 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
         setIntent(intent)
         intent.getIntExtra(EXTRA_COURSE, 0).takeIf { it > 0 }?.let { openCourse = it; setView("files"); return }
         intent.getIntExtra(EXTRA_FOLD, 0).takeIf { it > 0 }?.let { openFold(it); if (view == "files") render() else setView("files"); return }
+        weekOfExtra(intent)?.let { weekShift = weeksTo(it); go("week", null); return }
         viewOf(intent.getStringExtra(EXTRA_VIEW))?.let {
             if (it == "day") { pickedDay = false; weekShift = 0; sel = homeDay(timetable, now()) }
             go(it, null)
@@ -1230,6 +1232,15 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
         content.post { weekGrid()?.startRepick(draft) }
     }
 
+    /** The date an intent asks Week to show the week of ([EXTRA_WEEK_OF]), if any. */
+    private fun weekOfExtra(intent: Intent): LocalDate? = intent.getStringExtra(EXTRA_WEEK_OF)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+    /** How many weeks on from the strip's own week [date]'s week is: Week's [weekShift] to show it. */
+    private fun weeksTo(date: LocalDate): Int {
+        val stripMonday = LocalDate.now().plusDays(daysFromToday(timetable, now(), 1).toLong())
+        return java.time.temporal.ChronoUnit.WEEKS.between(stripMonday, Plan.weekOf(date)).toInt()
+    }
+
     /** The week grid on the page now (the minute's redraw may have replaced the one a card came from; mid-slide, the newer of two). */
     private fun weekGrid(): WeekGrid? = content.getChildAt(content.childCount - 1)?.let(WeekScreen::grid) as? WeekGrid
 
@@ -1412,6 +1423,8 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
         /** The Sign out question (redesign 1q). Sign out deletes everything ([AppReset]). */
         const val SIGN_OUT_TITLE = "Sign out?"
         const val SIGN_OUT_BODY = "All your data in the app will be deleted.\nYou can sign in again any time."
+        /** A date ("2030-01-07", an exam's the widget was tapped on) whose week Week opens at. */
+        const val EXTRA_WEEK_OF = "weekOf"
         /** A Spectrum course id to open in the Courses tab. */
         const val EXTRA_COURSE = "course"
         /** A Spectrum course id whose fold of news and grades to open on the Courses list. */

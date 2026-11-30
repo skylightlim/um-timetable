@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- One of the later exams in the exam countdown widget: a line above it (none above the first), a dot in its
-     course's colour, its name, and when. -->
+     course's colour, its name, and when. A tap: Week at its week. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/r_row"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical">

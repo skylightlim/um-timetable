@@ -166,6 +166,12 @@ To release a new version of the app, once the user asks:
   those only inside an `AppWidgetHostView` (elsewhere the stack stays empty), so the debug widget drawing
   uses one. StackView offers each page only "at most" 90% of its size and spreads the pages behind further
   apart when a page is smaller, showing their insides: give each page its exact size.
+- The home screen applies a widget's update over the views it already shows (the last update's, or another
+  size's after a resize), so a view hidden or shown once stays that way unless the next update says
+  otherwise: set every view's state on every update (`ExamWidgetRenderer.reset`). Missing that, the exam
+  countdown went blank after a resize from 2×2 to 2×1. Draw it with `--ei fromW/fromH` to check.
+- An app's exact alarm comes no sooner than about 5 s after it's set; the countdown's seconds are drawn
+  from a broadcast held open between alarms (`ExamWidget.secondsWindow`).
 - Baselines in a row: `baselineAlignedChildIndex` must be set after the children are added (before, it
   throws), and a wrap-content LinearLayout measures its children unaligned, cutting off the lowest
   (Day's cards are a `BaselineRow` for this).

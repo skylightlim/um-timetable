@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.RemoteViews
 import java.io.File
 
 /**
@@ -294,6 +295,8 @@ class DebugRenderReceiver : BroadcastReceiver() {
         Log.i("UMTimetable", "widget sizes: $placed")
         val sizes = if (intent.hasExtra("w")) listOf(android.util.SizeF(intent.getIntExtra("w", 340).toFloat(), intent.getIntExtra("h", 420).toFloat()))
             else placed.ifEmpty { listOf(if (exam) android.util.SizeF(190f, 200f) else android.util.SizeF(340f, 420f)) }
+        // --es unit DAYS|MONTHS|YEARS|MINUTES|SECONDS: the exam countdown in that unit, as after taps on its time.
+        val unit = intent.getStringExtra("unit")?.let { u -> CountUnit.entries.firstOrNull { it.name.equals(u, true) } } ?: CountUnit.DAYS
         val exams = intent.getStringExtra("exams")?.let { j -> org.json.JSONArray(j).let { a -> (0 until a.length()).map { Exam.from(a.getJSONObject(it)) } } } ?: Exams.all(context)
         val dark = intent.getBooleanExtra("dark", false)
         val ctx = context.createConfigurationContext(android.content.res.Configuration(context.resources.configuration).apply {
@@ -314,10 +317,28 @@ class DebugRenderReceiver : BroadcastReceiver() {
             // A widget host, as the home screen's: Android applies a collection (the exam stack's pages) only inside one.
             val frame = android.appwidget.AppWidgetHostView(ctx).apply { setBackgroundColor(0xFF5C6F8A.toInt()) }
             val look = intent.getStringExtra("look")?.let { l -> Look.entries.firstOrNull { it.name.equals(l, true) } } ?: Look.load(context)
-            val views = if (exam) ExamWidgetRenderer.build(context, Timetable.load(context), exams, date.atStartOfDay().plusMinutes(now.min.toLong()), size.width, size.height, look)
+            val views = if (exam) ExamWidgetRenderer.build(context, Timetable.load(context), exams, date.atStartOfDay().plusMinutes(now.min.toLong()), size.width, size.height, look, unit)
                 else WidgetRenderer.build(context, Timetable.load(context), now, size.width, size.height, look, date, exams)
-            val view = views.apply(ctx, frame)
+            // --ez parcel true: as the home screen gets it, in a map by size and through a Parcel.
+            val sent = if (!intent.getBooleanExtra("parcel", false)) views else android.os.Parcel.obtain().let { p ->
+                RemoteViews(mapOf(size to views)).writeToParcel(p, 0)
+                p.setDataPosition(0)
+                RemoteViews(p).also { Log.i("UMTimetable", "parcelled widget: ${p.dataSize()} bytes"); p.recycle() }
+            }
+            var view = sent.apply(ctx, frame)
             frame.addView(view, FrameLayout.LayoutParams(w, h))
+            // --ei fromW/fromH: the widget was that size before (as before a resize): its views first, these over them.
+            if (intent.hasExtra("fromW")) {
+                val fw = intent.getIntExtra("fromW", 146).toFloat()
+                val fh = intent.getIntExtra("fromH", 211).toFloat()
+                val before = if (exam) ExamWidgetRenderer.build(context, Timetable.load(context), exams, date.atStartOfDay().plusMinutes(now.min.toLong()), fw, fh, look, unit)
+                    else WidgetRenderer.build(context, Timetable.load(context), now, fw, fh, look, date, exams)
+                frame.removeView(view)
+                val old = before.apply(ctx, frame)
+                frame.addView(old, FrameLayout.LayoutParams(w, h))
+                sent.reapply(ctx, old)
+                view = old
+            }
             fun lay() {
                 frame.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
                 frame.layout(0, 0, w, h)
@@ -328,11 +349,34 @@ class DebugRenderReceiver : BroadcastReceiver() {
             view.findViewById<android.widget.StackView>(R.id.x_stack)?.takeIf { it.visibility == View.VISIBLE }?.let { stack ->
                 repeat(intent.getIntExtra("page", 0)) { stack.showNext(); lay() }
                 val before = stack.displayedChild
-                if (intent.getBooleanExtra("reapply", false)) {
-                    ExamWidgetRenderer.build(context, Timetable.load(context), exams, date.atStartOfDay().plusMinutes(now.min.toLong() + 1), size.width, size.height, look).reapply(ctx, view)
+                fun reapply(minutes: Long) {
+                    ExamWidgetRenderer.build(context, Timetable.load(context), exams, date.atStartOfDay().plusMinutes(now.min.toLong() + minutes), size.width, size.height, look, unit).reapply(ctx, view)
                     lay()
                 }
+                // --es gesture swipe|half|during|cancel: a finger on the stack, as on the home screen (swipe up a page;
+                // half a swipe let go; half a swipe with the minute's views arriving under the finger; half a swipe the
+                // home screen takes over). No taps: a tap here would send the page's PendingIntent for real (open Week).
+                intent.getStringExtra("gesture")?.takeIf { it in setOf("swipe", "half", "during", "cancel") }?.let { g ->
+                    val t0 = android.os.SystemClock.uptimeMillis()
+                    val x = stack.width / 2f
+                    val y0 = stack.height * 0.6f
+                    fun ev(action: Int, dt: Long, y: Float) = android.view.MotionEvent.obtain(t0, t0 + dt, action, x, y, 0).also { stack.dispatchTouchEvent(it); it.recycle() }
+                    ev(android.view.MotionEvent.ACTION_DOWN, 0, y0)
+                    val to = if (g == "swipe") y0 - stack.height * 0.6f else y0 - stack.height * 0.2f
+                    for (i in 1..6) {
+                        ev(android.view.MotionEvent.ACTION_MOVE, i * 16L, y0 + (to - y0) * i / 6f)
+                        if (g == "during" && i == 3) reapply(1)
+                    }
+                    ev(if (g == "cancel") android.view.MotionEvent.ACTION_CANCEL else android.view.MotionEvent.ACTION_UP, 120, to)
+                    lay()
+                }
+                if (intent.getBooleanExtra("reapply", false)) reapply(1)
                 Log.i("UMTimetable", "exam stack: ${stack.count} pages (adapter ${stack.adapter?.javaClass?.simpleName} ${stack.adapter?.count}), showing ${stack.displayedChild} (was $before), children ${stack.childCount}")
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    for (i in 0 until stack.childCount) stack.getChildAt(i).let { c ->
+                        Log.i("UMTimetable", "exam stack child $i ${c.javaClass.simpleName} vis ${c.visibility} alpha ${c.alpha} y ${c.translationY} kids ${(c as? android.view.ViewGroup)?.childCount}")
+                    }
+                }, 1400)
                 if (intent.getBooleanExtra("bounds", false)) logBounds(stack, 0)
             }
             val name = "${if (exam) "exam" else "widget"}-${size.width.toInt()}x${size.height.toInt()}${if (dark) "-dark" else ""}"
@@ -343,7 +387,7 @@ class DebugRenderReceiver : BroadcastReceiver() {
                 save(context, bitmap, name)
             }
             // A page swiped to slides in with StackView's animators: drawn once they've run.
-            if (intent.getIntExtra("page", 0) > 0) {
+            if (intent.getIntExtra("page", 0) > 0 || intent.hasExtra("gesture")) {
                 val pending = goAsync()
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ drawNow(); pending.finish() }, 1500)
             } else drawNow()

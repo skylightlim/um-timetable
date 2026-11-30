@@ -1,6 +1,6 @@
 package com.skylightlim.umtimetable
 
-import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -16,23 +16,51 @@ import com.skylightlim.umtimetable.WidgetRenderer.show
 import com.skylightlim.umtimetable.WidgetRenderer.tint
 import com.skylightlim.umtimetable.WidgetRenderer.wide
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
-import kotlin.math.ceil
+import java.util.Locale
+
+/**
+ * The unit the exam countdown counts in: [DAYS] says days, hours and minutes as they come ("40 days 6 h 30 min");
+ * the others convert the whole time ("1.3 months", "0.11 years", "57,990 minutes", "3,479,400 seconds"). A tap on
+ * the time moves to the [next] one.
+ */
+enum class CountUnit {
+    DAYS, MONTHS, YEARS, MINUTES, SECONDS;
+
+    fun next(): CountUnit = entries[(ordinal + 1) % entries.size]
+}
 
 /**
  * Time left as the exam countdown shows it: [number] large, then its [unit] and the [rest] beside it.
  * 12 · "days" · "4 h 20 min"; 3 · "hours" · "20 min"; 35 · "min". [left] counts down to an exam's end ("hours left").
  */
-data class Countdown(val number: Int, val unit: String, val rest: String?) {
+data class Countdown(val number: String, val unit: String, val rest: String?) {
     companion object {
-        fun of(minutes: Int, left: Boolean = false): Countdown {
-            val m = minutes.coerceAtLeast(0)
+        private const val MONTH = 30.4375 * 86_400 // a year's twelfth, in seconds
+        private const val YEAR = 365.25 * 86_400
+
+        /**
+         * [seconds] left in [unit]; months and years only once they say more than "0.0" (from about three days),
+         * else the next unit that does.
+         */
+        fun of(seconds: Long, left: Boolean = false, unit: CountUnit = CountUnit.DAYS): Countdown {
+            val s = seconds.coerceAtLeast(0)
             val tail = if (left) " left" else ""
-            return when {
-                m >= 1440 -> Countdown(m / 1440, (if (m / 1440 == 1) "day" else "days") + tail, (m % 1440).takeIf { it > 0 }?.let { durationText(it) })
-                m >= 60 -> Countdown(m / 60, (if (m / 60 == 1) "hour" else "hours") + tail, (m % 60).takeIf { it > 0 }?.let { "$it min" })
-                else -> Countdown(m, "min$tail", null)
+            return when (unit) {
+                CountUnit.MONTHS -> if (s < MONTH / 10) of(s, left, unit.next()) else Countdown("%.1f".format(Locale.ENGLISH, s / MONTH), "months$tail", null)
+                CountUnit.YEARS -> if (s < YEAR / 100) of(s, left, unit.next()) else Countdown("%.2f".format(Locale.ENGLISH, s / YEAR), "years$tail", null)
+                CountUnit.MINUTES -> ((s + 59) / 60).let { Countdown("%,d".format(Locale.ENGLISH, it), (if (it == 1L) "minute" else "minutes") + tail, null) }
+                CountUnit.SECONDS -> Countdown("%,d".format(Locale.ENGLISH, s), (if (s == 1L) "second" else "seconds") + tail, null)
+                CountUnit.DAYS -> {
+                    val m = ((s + 59) / 60).toInt()
+                    when {
+                        m >= 1440 -> Countdown("${m / 1440}", (if (m / 1440 == 1) "day" else "days") + tail, (m % 1440).takeIf { it > 0 }?.let { durationText(it) })
+                        m >= 60 -> Countdown("${m / 60}", (if (m / 60 == 1) "hour" else "hours") + tail, (m % 60).takeIf { it > 0 }?.let { "$it min" })
+                        else -> Countdown("$m", "min$tail", null)
+                    }
+                }
             }
         }
     }
@@ -68,28 +96,39 @@ object ExamWidgetRenderer {
     private const val STACK_PAD = 12f
 
     /** The large number's sizes, largest first: the largest that leaves room for the card is used. */
-    private val HERO = floatArrayOf(144f, 128f, 112f, 96f, 80f, 64f, 52f, 44f, 36f)
+    private val HERO = floatArrayOf(144f, 128f, 112f, 96f, 80f, 64f, 52f, 44f, 36f, 30f, 26f)
     /** Below this the number gives the card up rather than shrinking further. */
     private const val HERO_WITH_CARD = 52f
+    /** Below this, a long number ("3,479,400" seconds) does. */
+    private const val LONG_WITH_CARD = 26f
     /** A card narrower than this has no room for the hall beside the name: it goes in the small line. */
     private const val ROOM_BESIDE = 240f
 
-    /** The widget at [widthDp] × [heightDp] at [at], with the user's [exams] (in order); [look] instead of the one chosen in Settings. */
+    /**
+     * The widget [widgetId] at [widthDp] × [heightDp] at [at], with the user's [exams] (in order), counting in [unit];
+     * [look] instead of the one chosen in Settings.
+     */
     fun build(
         context: Context, timetable: Timetable, exams: List<Exam>, at: LocalDateTime, widthDp: Float, heightDp: Float,
-        look: Look = Look.load(context),
+        look: Look = Look.load(context), unit: CountUnit = CountUnit.DAYS, widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
     ): RemoteViews {
         val pkg = context.packageName
         val rv = RemoteViews(pkg, R.layout.widget_exam)
         val k = WidgetRenderer.colors(context, look)
         val f = WidgetRenderer.faces(context)
+        // Every view's state is set on every update: the home screen applies an update over the views it shows (the
+        // last minute's, or another size's before a resize), so anything left unsaid stays as it was.
         rv.backTint(android.R.id.background, k) { it.surface }
+        rv.setViewVisibility(R.id.x_page, View.VISIBLE)
+        rv.setViewVisibility(R.id.x_stack, View.GONE)
+        rv.setInt(R.id.x_page, "setBackgroundResource", 0)
         // The exams are listed in Settings › Exams, which also gets them from MAYA.
-        rv.setOnClickPendingIntent(android.R.id.background, Notify.openApp(context, "settings"))
+        val alone = Taps(context, widgetId, stacked = false)
+        alone.settings(rv, android.R.id.background)
 
         val ahead = exams.filter { it.until > at }
         if (ahead.isEmpty()) {
-            empty(context, rv, k, f, exams.isEmpty(), widthDp - 2 * PAD, heightDp - 2 * PAD)
+            empty(context, rv, k, f, exams.isEmpty(), widthDp - 2 * PAD, heightDp - 2 * PAD, alone)
             return rv
         }
         if (ahead.size > 1) {
@@ -99,23 +138,24 @@ object ExamWidgetRenderer {
                 widthDp * STACK_SHARE - 2 * STACK_FRAME - 1f, heightDp * STACK_SHARE - 2 * STACK_FRAME - 1f,
                 start = STACK_PAD, top = maxOf(STACK_PAD, heightDp / PEEKS + 8f), end = maxOf(STACK_PAD, widthDp / PEEKS + 8f), bottom = STACK_PAD,
             )
+            val taps = Taps(context, widgetId, stacked = true)
             val first = RemoteViews(pkg, R.layout.widget_exam_page)
-            if (page(context, first, k, f, timetable, ahead, 0, at, box, stacked = true)) {
+            if (page(context, first, k, f, timetable, ahead, 0, at, box, unit, taps)) {
                 val items = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true).setViewTypeCount(1)
                 items.addItem(key(ahead[0]), first)
                 for (i in 1 until ahead.size) {
-                    items.addItem(key(ahead[i]), RemoteViews(pkg, R.layout.widget_exam_page).also { page(context, it, k, f, timetable, ahead, i, at, box, stacked = true) })
+                    items.addItem(key(ahead[i]), RemoteViews(pkg, R.layout.widget_exam_page).also { page(context, it, k, f, timetable, ahead, i, at, box, unit, taps) })
                 }
                 rv.setViewVisibility(R.id.x_page, View.GONE)
                 rv.setViewVisibility(R.id.x_stack, View.VISIBLE)
                 rv.setRemoteAdapter(R.id.x_stack, items.build())
-                rv.setPendingIntentTemplate(R.id.x_stack, openTemplate(context))
+                rv.setPendingIntentTemplate(R.id.x_stack, ExamWidget.template(context, widgetId))
                 // The pages are cards on the ground, as the app's are.
                 rv.backTint(android.R.id.background, k) { it.ground }
                 return rv
             }
         }
-        page(context, rv, k, f, timetable, ahead, 0, at, Box(widthDp, heightDp, PAD, PAD, PAD, PAD), stacked = false)
+        page(context, rv, k, f, timetable, ahead, 0, at, Box(widthDp, heightDp, PAD, PAD, PAD, PAD), unit, alone)
         return rv
     }
 
@@ -125,18 +165,45 @@ object ExamWidgetRenderer {
         val tall get() = h - top - bottom
     }
 
+    /**
+     * What a tap on a part of a page does: on the time, the next unit ([ExamWidget]); on an exam, Week at its week; else
+     * Settings. A page in the stack can't hold PendingIntents of its own, only fill in the stack's one ([ExamWidget.template]).
+     */
+    private class Taps(val c: Context, val widgetId: Int, val stacked: Boolean) {
+        fun cycle(rv: RemoteViews, id: Int) =
+            if (stacked) rv.setOnClickFillInIntent(id, Intent().putExtra(ExamWidget.EXTRA_DO, ExamWidget.DO_CYCLE))
+            else rv.setOnClickPendingIntent(id, ExamWidget.cycle(c, widgetId))
+
+        fun week(rv: RemoteViews, id: Int, date: LocalDate) =
+            if (stacked) rv.setOnClickFillInIntent(id, Intent().putExtra(ExamWidget.EXTRA_DO, ExamWidget.DO_WEEK).putExtra(ExamWidget.EXTRA_DATE, date.toString()))
+            else rv.setOnClickPendingIntent(id, ExamWidget.openWeek(c, date))
+
+        fun settings(rv: RemoteViews, id: Int) =
+            if (stacked) rv.setOnClickFillInIntent(id, Intent().putExtra(ExamWidget.EXTRA_DO, ExamWidget.DO_SETTINGS))
+            else rv.setOnClickPendingIntent(id, Notify.openApp(c, "settings"))
+    }
+
     /** A page's lasting id in the stack, so it stays the one shown when the minute's new pages come. */
     private fun key(e: Exam): Long = "${e.date} ${e.start} ${e.code}".hashCode().toLong()
 
-    /** Settings, for a tap on a page in the stack (a page can't hold its own PendingIntent, only fill in this one's). */
-    private fun openTemplate(c: Context): PendingIntent = PendingIntent.getActivity(
-        c, "exam-stack".hashCode(),
-        Intent(c, MainActivity::class.java).putExtra(MainActivity.EXTRA_VIEW, "settings").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-    )
+    /** Every part of a page as the layout has it, before a page says what it shows (see [build]). */
+    private fun reset(rv: RemoteViews) {
+        for (id in intArrayOf(R.id.x_top, R.id.x_when, R.id.x_rest, R.id.x_rest_below, R.id.x_note, R.id.x_card, R.id.x_room, R.id.x_progress, R.id.x_list, R.id.x_end)) {
+            rv.setViewVisibility(id, View.GONE)
+        }
+        for (id in intArrayOf(R.id.x_head, R.id.x_label, R.id.x_gap, R.id.x_unit)) rv.setViewVisibility(id, View.VISIBLE)
+        rv.removeAllViews(R.id.x_list)
+        rv.setViewLayoutMargin(R.id.x_count, RemoteViews.MARGIN_TOP, GAP, COMPLEX_UNIT_DIP)
+        rv.setViewLayoutMargin(R.id.x_list, RemoteViews.MARGIN_TOP, 0f, COMPLEX_UNIT_DIP)
+        rv.setInt(R.id.x_count, "setGravity", Gravity.START or Gravity.TOP)
+    }
 
     /** No exam ahead: none fetched yet, or [none] false, they're all over. The label and the note go first when short. */
-    private fun empty(c: Context, rv: RemoteViews, k: WidgetRenderer.Colors, f: WidgetRenderer.Faces, none: Boolean, inner: Float, tall: Float) {
+    private fun empty(c: Context, rv: RemoteViews, k: WidgetRenderer.Colors, f: WidgetRenderer.Faces, none: Boolean, inner: Float, tall: Float, taps: Taps) {
+        reset(rv)
+        val d = c.resources.displayMetrics.density
+        rv.setViewPadding(R.id.x_page, (PAD * d).toInt(), (PAD * d).toInt(), (PAD * d).toInt(), (PAD * d).toInt())
+        taps.settings(rv, R.id.x_page)
         val title = if (none) "No exams yet" else "All done"
         val note = if (none) "Settings › Exams gets them from MAYA" else "Settings › Exams gets the next ones from MAYA"
         val label = WidgetRenderer.draw(c, "EXAMS", f.bold, 11f, inner, spacing = 0.12f)
@@ -146,8 +213,9 @@ object ExamWidgetRenderer {
         val withLabel = label.dp(c) + GAP + titlePic.dp(c) <= tall
         if (withLabel) rv.show(R.id.x_label, k, label) { it.accentText } else hideHead(rv)
         rv.show(R.id.x_big, k, titlePic) { it.text }
+        rv.setViewVisibility(R.id.x_unit, View.GONE)
         if ((if (withLabel) label.dp(c) + GAP else 0f) + titlePic.dp(c) + 8f + notePic.dp(c) <= tall) rv.show(R.id.x_note, k, notePic) { it.muted }
-        rv.setContentDescription(android.R.id.background, "Exams: $title. $note.")
+        rv.setContentDescription(R.id.x_page, "Exams: $title. $note.")
     }
 
     /** The label row gone, and the time left (or the title) centred on the page. */
@@ -155,48 +223,55 @@ object ExamWidgetRenderer {
         rv.setViewVisibility(R.id.x_head, View.GONE)
         rv.setViewVisibility(R.id.x_top, View.VISIBLE)
         rv.setViewLayoutMargin(R.id.x_count, RemoteViews.MARGIN_TOP, 0f, COMPLEX_UNIT_DIP)
-        rv.setInt(R.id.x_count, "setGravity", Gravity.CENTER_HORIZONTAL)
+        rv.setInt(R.id.x_count, "setGravity", Gravity.CENTER_HORIZONTAL or Gravity.TOP)
     }
 
     /** How a page with the exam's card is laid out, tried in order until one fits ([page]). */
     private enum class Card { FULL, COMPACT, TINY }
-    private class Plan(val label: Boolean, val restBelow: Boolean, val card: Card, val minHero: Float)
+    private class Plan(val label: Boolean, val below: Boolean, val card: Card, val minHero: Float)
     private val PLANS = listOf(
         // The label and when; the rest of the time beside the number; the card with its note, then without.
         Plan(true, false, Card.FULL, HERO_WITH_CARD),
         Plan(true, false, Card.COMPACT, HERO_WITH_CARD),
-        // Narrow: the rest of the time under the number.
+        // Narrow: the rest of the time (or a long number's unit) under the number.
         Plan(true, true, Card.COMPACT, HERO_WITH_CARD),
         // Narrowest (a 2×2 stack): no label, a smaller number, the date and hall on the card.
         Plan(false, true, Card.TINY, 44f),
     )
 
+    /** Where the unit and the rest of the time go: beside the number; the unit beside, the rest under; the unit under. */
+    private enum class Place { BESIDE, REST_BELOW, UNIT_BELOW }
+
     /**
-     * Fills page [rv] (sized and padded as [box]) for exam [index] of [ahead]: true when it has the exam's card,
-     * false when there was room only for the time left, shown alone (2×1). A [stacked] page is a card of its own in
-     * the stack.
+     * Fills page [rv] (sized and padded as [box]) for exam [index] of [ahead], counting in [unit]: true when it has
+     * the exam's card, false when there was room only for the time left, shown alone (2×1). [taps] says what a tap
+     * on each part does (a page in the stack is a card of its own there).
      */
     private fun page(
         context: Context, rv: RemoteViews, k: WidgetRenderer.Colors, f: WidgetRenderer.Faces, timetable: Timetable,
-        ahead: List<Exam>, index: Int, at: LocalDateTime, box: Box, stacked: Boolean,
+        ahead: List<Exam>, index: Int, at: LocalDateTime, box: Box, unit: CountUnit, taps: Taps,
     ): Boolean {
         val inner = box.inner
         val tall = box.tall
         val next = ahead[index]
         val d = context.resources.displayMetrics.density
+        reset(rv)
         rv.setViewPadding(R.id.x_page, (box.start * d).toInt(), (box.top * d).toInt(), (box.end * d).toInt(), (box.bottom * d).toInt())
-        if (stacked) {
+        if (taps.stacked) {
             rv.setViewLayoutWidth(R.id.x_page, box.w, COMPLEX_UNIT_DIP)
             rv.setViewLayoutHeight(R.id.x_page, box.h, COMPLEX_UNIT_DIP)
             rv.setInt(R.id.x_page, "setBackgroundResource", R.drawable.card_fill)
             rv.backTint(R.id.x_page, k) { it.surface }
-            rv.setOnClickFillInIntent(R.id.x_page, Intent())
         }
+        // A tap on the time counts in the next unit; on the exam, Week at its week; anywhere else, Settings.
+        taps.settings(rv, R.id.x_page)
+        taps.cycle(rv, R.id.x_count)
+        taps.cycle(rv, R.id.x_rest_below)
+        taps.week(rv, R.id.x_card, next.date)
         val live = next.from <= at
-        val minutes = ceil(Duration.between(at, if (live) next.until else next.from).seconds / 60.0).toInt()
-        val left = Countdown.of(minutes, live)
+        val left = Countdown.of(Duration.between(at, if (live) next.until else next.from).seconds, live, unit)
         val days = ChronoUnit.DAYS.between(at.toLocalDate(), next.date).toInt()
-        val dayMonth = "${next.date.dayOfMonth} ${next.date.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)}"
+        val dayMonth = "${next.date.dayOfMonth} ${next.date.month.getDisplayName(java.time.format.TextStyle.SHORT, Locale.ENGLISH)}"
         val whenText = when {
             live -> "until ${clockText(next.end)}"
             days == 0 -> "today"
@@ -251,29 +326,46 @@ object ExamWidgetRenderer {
         val unitLine = WidgetRenderer.draw(context, unitText, f.bold, 13f, inner, spacing = 0.12f)
         val unitWords = unitText.split(" ").map { WidgetRenderer.draw(context, it, f.bold, 13f, inner, spacing = 0.12f).wide(context) }
         val restPic = left.rest?.let { WidgetRenderer.draw(context, it, f.body, 13f, inner) }
-        /** The number, and its unit beside it: on one line, or on two ("HOUR / LEFT") where one is too wide. */
-        class Hero(val number: Bitmap, val unit: Bitmap, val restBelow: Boolean) {
-            val height = restPic?.let { 6f + it.dp(context) }.let { rest ->
-                if (restBelow) maxOf(number.dp(context), unit.dp(context)) + (rest ?: 0f) else maxOf(number.dp(context), unit.dp(context) + (rest ?: 0f))
+        /** The number, its unit (on one line, or on two: "HOUR / LEFT") and where they go. */
+        class Hero(val numberPic: Bitmap, val unitPic: Bitmap, val place: Place) {
+            val height = when (place) {
+                Place.BESIDE -> maxOf(numberPic.dp(context), unitPic.dp(context) + (restPic?.let { 6f + it.dp(context) } ?: 0f))
+                Place.REST_BELOW -> maxOf(numberPic.dp(context), unitPic.dp(context)) + (restPic?.let { 6f + it.dp(context) } ?: 0f)
+                Place.UNIT_BELOW -> numberPic.dp(context) + 6f + unitPic.dp(context)
             }
         }
-        fun hero(size: Float, room: Float, restBelow: Boolean): Hero? {
-            val pic = WidgetRenderer.draw(context, left.number.toString(), f.sign, size, inner)
+        /** The number at [size] in [room] dp of height; [below], the rest of the time (or a long number's unit) may go under it. */
+        fun hero(size: Float, room: Float, below: Boolean): Hero? {
+            // Measured whole: a picture is cut short ("4,8…") at the room it's given.
+            if (WidgetRenderer.measure(context, left.number, f.sign, size) > inner) return null
+            val pic = WidgetRenderer.draw(context, left.number, f.sign, size, inner)
             val beside = inner - pic.wide(context) - 8f
-            if (!restBelow && (restPic?.wide(context) ?: 0f) > beside) return null
-            val unit = when {
+            val unitBeside = when {
                 unitLine.wide(context) <= beside -> unitLine
                 unitWords.all { it <= beside } -> WidgetRenderer.draw(context, unitText, f.bold, 13f, beside, 2, 0.12f)
-                else -> return null
+                else -> null
             }
-            return Hero(pic, unit, restBelow).takeIf { it.height <= room }
+            val h = when {
+                unitBeside != null && (restPic?.wide(context) ?: 0f) <= beside -> Hero(pic, unitBeside, Place.BESIDE)
+                below && unitBeside != null -> Hero(pic, unitBeside, Place.REST_BELOW)
+                below && restPic == null && unitLine.wide(context) <= inner -> Hero(pic, unitLine, Place.UNIT_BELOW)
+                else -> null
+            }
+            return h?.takeIf { it.height <= room }
         }
         fun showHero(h: Hero) {
-            rv.show(R.id.x_big, k, h.number) { it.text }
-            rv.show(R.id.x_unit, k, h.unit) { it.text }
-            restPic?.let { rv.show(if (h.restBelow) R.id.x_rest_below else R.id.x_rest, k, it) { p -> p.muted } }
+            rv.show(R.id.x_big, k, h.numberPic) { it.text }
+            if (h.place == Place.UNIT_BELOW) {
+                rv.setViewVisibility(R.id.x_unit, View.GONE)
+                rv.show(R.id.x_rest_below, k, h.unitPic) { it.text }
+            } else {
+                rv.show(R.id.x_unit, k, h.unitPic) { it.text }
+                restPic?.let { rv.show(if (h.place == Place.REST_BELOW) R.id.x_rest_below else R.id.x_rest, k, it) { p -> p.muted } }
+            }
         }
         val words = "${left.number} ${left.unit}${left.rest?.let { " $it" }.orEmpty()}"
+        // A long number ("3,479,400" seconds) keeps the card down to a smaller size.
+        val longNumber = left.number.length > 4
 
         var plan: Plan? = null
         var drawn: Drawn? = null
@@ -283,16 +375,18 @@ object ExamWidgetRenderer {
             if (p.label && whenPic == null) continue
             val c = card(p.card) ?: continue
             val top = if (p.label) label.dp(context) + GAP else 0f
-            big = HERO.asSequence().filter { it >= p.minHero }.mapNotNull { hero(it, tall - top - GAP - c.height, p.restBelow) }.firstOrNull()
+            val least = if (longNumber) LONG_WITH_CARD else p.minHero
+            big = HERO.asSequence().filter { it >= least }.mapNotNull { hero(it, tall - top - GAP - c.height, p.below) }.firstOrNull()
             if (big != null) { plan = p; drawn = c; break }
         }
         if (plan == null || drawn == null || big == null) {
-            // Only the time left (2×1), centred: no label, no exam.
+            // Only the time left (2×1), centred: no label, no exam; a tap anywhere on it counts in the next unit.
             hideHead(rv)
+            taps.cycle(rv, R.id.x_page)
             showHero(HERO.asSequence().mapNotNull { hero(it, tall, false) }.firstOrNull()
                 ?: HERO.asSequence().mapNotNull { hero(it, tall, true) }.firstOrNull()
-                ?: Hero(WidgetRenderer.draw(context, left.number.toString(), f.sign, HERO.last(), inner), unitLine, true))
-            rv.setContentDescription(R.id.x_page, "${if (live) "Exam now" else "Next exam"}: $words")
+                ?: Hero(WidgetRenderer.draw(context, left.number, f.sign, HERO.last(), inner), unitLine, Place.UNIT_BELOW))
+            rv.setContentDescription(R.id.x_page, "${if (live) "Exam now" else "Next exam"}: $words. Tap for other units.")
             return false
         }
 
@@ -305,9 +399,10 @@ object ExamWidgetRenderer {
         }
         showHero(big)
         val heroH = big.height
-        rv.setContentDescription(R.id.x_page,
+        rv.setContentDescription(R.id.x_count, "$words. Tap for other units.")
+        rv.setContentDescription(R.id.x_card,
             "${labelText.lowercase().replaceFirstChar { it.uppercase() }}, $whenText: $name, ${next.code}, ${clockText(next.start)} to ${clockText(next.end)}, " +
-                "room ${MayaImport.roomName(next.room)}. $words." + if (stacked) " Swipe for the others." else "")
+                "room ${MayaImport.roomName(next.room)}. Tap for its week." + if (taps.stacked) " Swipe for the others." else "")
 
         rv.setViewVisibility(R.id.x_card, View.VISIBLE)
         if (course != null) rv.setInt(R.id.x_card_bg, "setColorFilter", course.color) else rv.tint(R.id.x_card_bg, k) { it.accent }
@@ -323,14 +418,14 @@ object ExamWidgetRenderer {
                 ColorStateList.valueOf((ink(k.light) and 0xFFFFFF) or 0x2E000000), ColorStateList.valueOf((ink(k.dark) and 0xFFFFFF) or 0x2E000000))
         }
 
-        // The exams after it, as many as fit under the card; the room left over goes below them.
+        // The exams after it, as many as fit under the card; the room left over goes below them. A tap on one: its week.
         var room = tall - (if (plan.label) label.dp(context) + GAP else 0f) - heroH - GAP - drawn.height - 6f
         val rows = mutableListOf<RemoteViews>()
         for (e in ahead.drop(index + 1)) {
             val c = timetable.courses.firstOrNull { it.code == e.code }
             val row = RemoteViews(context.packageName, R.layout.widget_exam_row)
             // A narrow list has room for the date only ("4 Feb").
-            val day = if (inner < ROOM_BESIDE) "${e.date.dayOfMonth} ${e.date.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)}"
+            val day = if (inner < ROOM_BESIDE) "${e.date.dayOfMonth} ${e.date.month.getDisplayName(java.time.format.TextStyle.SHORT, Locale.ENGLISH)}"
                 else "${WidgetRenderer.shortDate(e.date)} ${clockText(e.start)}"
             val whenRow = WidgetRenderer.draw(context, day, f.mono, 11f, inner * 0.5f)
             val nameRoomRow = inner - 16f - whenRow.wide(context) - 8f
@@ -344,7 +439,8 @@ object ExamWidgetRenderer {
             row.show(R.id.r_name, k, nameRow) { it.text }
             if (rows.isEmpty()) row.setViewVisibility(R.id.r_line, View.GONE) else row.tint(R.id.r_line, k) { it.line }
             if (c != null) row.setInt(R.id.r_dot, "setColorFilter", c.color) else row.tint(R.id.r_dot, k) { it.accent }
-            row.setContentDescription(R.id.r_name, "Then ${c?.name ?: e.code}, ${WidgetRenderer.shortDate(e.date)} ${clockText(e.start)}")
+            taps.week(row, R.id.r_row, e.date)
+            row.setContentDescription(R.id.r_row, "Then ${c?.name ?: e.code}, ${WidgetRenderer.shortDate(e.date)} ${clockText(e.start)}. Tap for its week.")
             rows += row
         }
         if (rows.isNotEmpty()) {
