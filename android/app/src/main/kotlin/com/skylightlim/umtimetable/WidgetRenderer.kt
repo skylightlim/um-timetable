@@ -14,14 +14,21 @@ import android.text.TextUtils
 import android.util.TypedValue.COMPLEX_UNIT_DIP
 import android.view.View
 import android.widget.RemoteViews
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 import kotlin.math.ceil
 
 /**
  * Builds the widget's views for one size: the class in progress or the next one on a card in its course's
  * colour, as Day's own card for it (when and how long; the name and the room, large; the code, type and
  * occurrence; how far through), then the week's grid, and one line at the foot with the rest of today and
- * Spectrum's (open attendance, or the next deadline). Kept apart from the provider so a debug screen and
- * Settings' Widget can show it too.
+ * Spectrum's (open attendance, or the next deadline). On a public holiday or in a week of UM's calendar
+ * without classes, the card says so instead, as Day does, with the next class after it; the grid fades
+ * the classes of such days, as Week does. Kept apart from the provider so a debug screen and Settings'
+ * Widget can show it too.
  *
  * In the app's typefaces and the theme's colours. A widget can't load an app's fonts (the home screen
  * draws it with a restricted context, which skips font resources), so each text is a picture ([picture]):
@@ -127,20 +134,30 @@ object WidgetRenderer {
         setViewVisibility(id, View.VISIBLE)
     }
 
-    /** The widget at [widthDp] × [heightDp]; [look] instead of the one chosen in Settings (a debug drawing's). */
-    fun build(context: Context, timetable: Timetable, now: Now, widthDp: Float, heightDp: Float, look: Look = Look.load(context)): RemoteViews {
+    /**
+     * The widget at [widthDp] × [heightDp] on [date] (today, which [now] is a time of); [look] instead of the
+     * one chosen in Settings (a debug drawing's).
+     */
+    fun build(
+        context: Context, timetable: Timetable, now: Now, widthDp: Float, heightDp: Float,
+        look: Look = Look.load(context), date: LocalDate = LocalDate.now(),
+    ): RemoteViews {
         val pkg = context.packageName
         val rv = RemoteViews(pkg, R.layout.widget)
         val k = colors(context, look)
         val f = faces(context)
-        val st = timetable.status(now)
-        val s = st?.session
+        // Days off (a holiday, a break week) are passed over for the next class; on a weekday off, the card says why.
+        val holiday = Holidays.on(date)
+        val week = weekOff(date)
+        val offToday = now.dow in 1..5 && (holiday != null || week != null)
+        val st = timetable.status(now) { dayOff(date.plusDays(it.toLong())) }
+        val s = st?.session?.takeUnless { offToday }
         val inner = widthDp - 2 * PAD
         val cardInner = inner - 2 * CARD_PAD_H
         rv.backTint(android.R.id.background, k) { it.surface }
 
         // The card: a lecture's filled with its colour, a tutorial's tinted with its colour round it (as on Day);
-        // before there's a timetable, the accent.
+        // before there's a timetable, the accent; on a day off, the accent's tint (as Day's card for it).
         val tutorial = s?.isTutorial == true
         val ink: (Palette) -> Int = when {
             s == null -> { p -> p.accentInk }
@@ -148,6 +165,7 @@ object WidgetRenderer {
             else -> { p -> p.ink }
         }
         when {
+            offToday -> rv.tint(R.id.card_bg, k) { Palette.mix(it.accent, it.surface, 0.16f) }
             s == null -> rv.tint(R.id.card_bg, k) { it.accent }
             tutorial -> {
                 rv.tint(R.id.card_bg, k) { it.courseTint(s.course.color) }
@@ -160,7 +178,15 @@ object WidgetRenderer {
         // Short widgets keep the name to one line.
         val nameLines = if (heightDp >= 230f) 2 else 1
         var cardH = 2 * CARD_PAD_V
-        if (st == null || s == null) {
+        if (offToday) {
+            val words = offWords(holiday, week)
+            val next = st?.let { "next class ${dayText(it.daysAhead, it.session.day, date)} ${clockText(it.session.start)}" }
+            val sub = (words.sub + listOfNotNull(next)).joinToString(" · ")
+            cardH += rv.picture(context, R.id.label, k, words.label.uppercase(), f.bold, 11f, cardInner, spacing = 0.12f) { it.accentText }.dp(context)
+            cardH += 10f + rv.picture(context, R.id.name, k, words.title, f.sign, 26f, cardInner) { it.text }.dp(context)
+            cardH += 8f + rv.picture(context, R.id.code, k, sub, f.body, 13f, cardInner, lines = 2) { it.muted }.dp(context)
+            rv.setContentDescription(R.id.card, "${words.label}: ${words.title}. $sub.")
+        } else if (st == null || s == null) {
             cardH += rv.picture(context, R.id.label, k, "NO TIMETABLE YET", f.bold, 11f, cardInner, spacing = 0.12f, of = ink).dp(context)
             cardH += 10f + rv.picture(context, R.id.name, k, "Open the app to get it", f.semi, 17f, cardInner, of = ink).dp(context)
             rv.setContentDescription(R.id.card, "No timetable yet. Open the app to get it.")
@@ -168,7 +194,7 @@ object WidgetRenderer {
             val label = when (st.phase) {
                 Phase.IN_CLASS -> "Now · until ${clockText(s.end)}"
                 Phase.NEXT_TODAY -> "Next · today ${clockText(s.start)}"
-                Phase.NEXT_LATER -> "Next · ${if (st.daysAhead == 1) "tomorrow" else DAY_NAMES[s.day]} ${clockText(s.start)}"
+                Phase.NEXT_LATER -> "Next · ${dayText(st.daysAhead, s.day, date)} ${clockText(s.start)}"
             }
             val left = if (st.phase == Phase.IN_CLASS) "${durationText(st.minutesAway)} left" else "in ${durationText(st.minutesAway)}"
             val leftPic = rv.picture(context, R.id.countdown, k, left.uppercase(), f.bold, 11f, cardInner * 0.5f, spacing = 0.12f, of = ink)
@@ -193,7 +219,7 @@ object WidgetRenderer {
         // open). Each as wide as it needs; when both don't fit, the longer gives way, Spectrum's keeping at least half.
         val alert = SpectrumStore.widgetAlert(context, System.currentTimeMillis())
         var footH = 0f
-        val today = st?.let { todayText(it, now) }
+        val today = if (offToday) null else st?.let { todayText(it, now) }
         val gap = 12f
         val alertNeeds = alert?.let { measure(context, it.text, f.semi, 12f) } ?: 0f
         val todayNeeds = today?.let { measure(context, it, f.body, 12f) } ?: 0f
@@ -223,6 +249,9 @@ object WidgetRenderer {
         rv.setViewLayoutHeight(R.id.body, hour * HOURS, COMPLEX_UNIT_DIP)
         val colW = (inner - LABELS - 5 * COL_GAP) / 5
 
+        // The week shown: this one, or at the weekend the coming one (whose first class the card has then).
+        val monday = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).plusWeeks(if (now.dow in 1..5) 0 else 1)
+
         rv.removeAllViews(R.id.lines)
         for (h in 8..19) {
             val y = (h - 8) * hour
@@ -251,8 +280,11 @@ object WidgetRenderer {
                     setColorInt(R.id.now, "setBackgroundColor", k.light.accent, k.dark.accent)
                 })
             }
-            for (session in timetable.day(d)) {
-                rv.addView(col, block(context, pkg, k, f, session, hour, colW, past = isToday && now.min >= session.end, highlight = session == s))
+            // A day off's classes faded, as on Week; an exam week shows none (Week shows only the exams then).
+            val day = monday.plusDays(d - 1L)
+            val off = dayOff(day)
+            if (!examWeek(day)) for (session in timetable.day(d)) {
+                rv.addView(col, block(context, pkg, k, f, session, hour, colW, past = off || isToday && now.min >= session.end, highlight = session == s))
             }
         }
         return rv
@@ -281,6 +313,13 @@ object WidgetRenderer {
             }
             setContentDescription(R.id.blk, "${DAY_NAMES[s.day]} ${clockText(s.start)}, ${s.course.code}, ${s.room}")
         }
+    }
+
+    /** When a class [ahead] days from [date] is, on [dow]: "tomorrow", its weekday within a week, past that its date ("Tue 2 Mar"). */
+    private fun dayText(ahead: Int, dow: Int, date: LocalDate): String = when {
+        ahead == 1 -> "tomorrow"
+        ahead < 7 -> DAY_NAMES[dow]
+        else -> date.plusDays(ahead.toLong()).let { "${DAY_SHORT[dow]} ${it.dayOfMonth} ${it.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)}" }
     }
 
     private fun todayText(st: Status, now: Now): String = when {

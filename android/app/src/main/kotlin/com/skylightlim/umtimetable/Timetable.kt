@@ -180,10 +180,14 @@ class Timetable(
         )
     }
 
-    /** Null only when the timetable has no classes at all. */
-    fun status(now: Now): Status? {
+    /**
+     * [off]: whether the day so many days from today has no classes (a holiday, or a week of UM's calendar
+     * without them, as [dayOff] says); its classes are passed over. Null only when the timetable has no
+     * classes at all, or none in the next six weeks of days.
+     */
+    fun status(now: Now, off: (daysFromToday: Int) -> Boolean = { false }): Status? {
         val isWeekday = now.dow in 1..5
-        val today = if (isWeekday) day(now.dow) else emptyList()
+        val today = if (isWeekday && !off(0)) day(now.dow) else emptyList()
         val left = today.filter { it.end > now.min }
         val minsLeft = ceil(left.sumOf { (it.end - maxOf(it.start.toFloat(), now.min)).toDouble() }).toInt()
         val current = today.firstOrNull { it.start <= now.min && now.min < it.end }
@@ -197,8 +201,9 @@ class Timetable(
                 Phase.NEXT_TODAY, next, ceil(next.start - now.min).toInt(), 0f, 0, isWeekday, left.size, minsLeft,
             )
             else -> {
-                // The next weekday that has classes; a free day in between is skipped.
-                val ahead = (1..7).firstOrNull { k -> (now.dow + k) % 7 in 1..5 && day((now.dow + k) % 7).isNotEmpty() } ?: return null
+                // The next weekday that has classes; a free day or a day off in between is skipped (UM's revision
+                // and exam weeks run three weeks together).
+                val ahead = (1..42).firstOrNull { k -> (now.dow + k) % 7 in 1..5 && !off(k) && day((now.dow + k) % 7).isNotEmpty() } ?: return null
                 val first = day((now.dow + ahead) % 7).first()
                 Status(
                     Phase.NEXT_LATER, first, ceil(ahead * 1440 + first.start - now.min).toInt(),

@@ -278,7 +278,8 @@ class DebugRenderReceiver : BroadcastReceiver() {
      * The home-screen widget as the home screen would draw it (its RemoteViews applied here), at --ei w and --ei h
      * dp, else at each size the placed widgets are shown at (logged as "widget sizes"), else 4×4's 340×420:
      * widget-WxH.png, -dark with --ez dark true (the phone's dark mode; --es look light|dark|auto instead of the app's
-     * choice, which may hold it to one). --ei dow/min pretend it's another time of the week.
+     * choice, which may hold it to one). --ei dow/min pretend it's another time of the week; --es date YYYY-MM-DD
+     * (with --ei min) another day, holidays and UM's weeks without classes included.
      */
     private fun widget(context: Context, intent: Intent) {
         val manager = android.appwidget.AppWidgetManager.getInstance(context)
@@ -294,14 +295,20 @@ class DebugRenderReceiver : BroadcastReceiver() {
             uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
                 if (dark) android.content.res.Configuration.UI_MODE_NIGHT_YES else android.content.res.Configuration.UI_MODE_NIGHT_NO
         })
-        val now = if (intent.hasExtra("dow")) Now(intent.getIntExtra("dow", 2), intent.getIntExtra("min", 700).toFloat()) else Now.current()
+        // --es date YYYY-MM-DD draws it on that day (at --ei min, else 11:40), e.g. in a break week or on a holiday.
+        val date = intent.getStringExtra("date")?.let { java.time.LocalDate.parse(it) } ?: java.time.LocalDate.now()
+        val now = when {
+            intent.hasExtra("dow") -> Now(intent.getIntExtra("dow", 2), intent.getIntExtra("min", 700).toFloat())
+            intent.hasExtra("date") -> Now(date.dayOfWeek.value % 7, intent.getIntExtra("min", 700).toFloat())
+            else -> Now.current()
+        }
         val d = context.resources.displayMetrics.density
         for (size in sizes) {
             val w = (size.width * d).toInt()
             val h = (size.height * d).toInt()
             val frame = FrameLayout(ctx).apply { setBackgroundColor(0xFF5C6F8A.toInt()) }
             val look = intent.getStringExtra("look")?.let { l -> Look.entries.firstOrNull { it.name.equals(l, true) } } ?: Look.load(context)
-            val view = WidgetRenderer.build(context, Timetable.load(context), now, size.width, size.height, look).apply(ctx, frame)
+            val view = WidgetRenderer.build(context, Timetable.load(context), now, size.width, size.height, look, date).apply(ctx, frame)
             frame.addView(view, FrameLayout.LayoutParams(w, h))
             frame.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
             frame.layout(0, 0, w, h)

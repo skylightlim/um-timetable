@@ -71,19 +71,28 @@ fun weekOff(date: LocalDate): String? = when (AcademicCalendar.week(date)?.kind)
 /** [date] is in one of UM's exam weeks: Week shows only the exams then, without the classes or the calendar's card. */
 fun examWeek(date: LocalDate): Boolean = AcademicCalendar.week(date)?.kind == AcademicCalendar.Kind.EXAMS
 
+/** [date] has no classes: a public holiday in Kuala Lumpur, or in a week of UM's calendar without them ([weekOff]). */
+fun dayOff(date: LocalDate): Boolean = Holidays.on(date) != null || weekOff(date) != null
+
+/** What [offCard] (and the widget's card on such a day) says: its label, its title and the line under it. */
+data class OffWords(val label: String, val title: String, val sub: List<String>)
+
+fun offWords(holiday: Holidays.Holiday?, week: String?): OffWords =
+    if (holiday != null) OffWords("Public holiday", holiday.label, listOfNotNull("In Kuala Lumpur", week, "the date may still move".takeIf { holiday.tentative }))
+    else OffWords("UM calendar", week.orEmpty(), listOf("No classes this week"))
+
 /**
  * Why a day or week has no classes: a public holiday in Kuala Lumpur ([holiday]), or UM's break,
  * revision or exam week ([week]). A card in the accent's tint, above the day's classes or the week grid.
  */
 fun offCard(ui: Ui, holiday: Holidays.Holiday?, week: String?): View = ui.column().apply {
     val p = ui.p
+    val words = offWords(holiday, week)
     background = ui.shape(Palette.mix(p.accent, p.surface, 0.16f), 18f)
     setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(16))
-    addView(ui.label(if (holiday != null) "Public holiday" else "UM calendar", p.accentText, 11f))
-    addView(ui.text(holiday?.label ?: week.orEmpty(), 26f, p.text, ui.f.sign), ui.wide(top = 4f))
-    val sub = if (holiday != null) listOfNotNull("In Kuala Lumpur", week, "the date may still move".takeIf { holiday.tentative })
-    else listOf("No classes this week")
-    addView(ui.text(sub.joinToString(" · "), 13f, p.muted), ui.wide(top = 2f))
+    addView(ui.label(words.label, p.accentText, 11f))
+    addView(ui.text(words.title, 26f, p.text, ui.f.sign), ui.wide(top = 4f))
+    addView(ui.text(words.sub.joinToString(" · "), 13f, p.muted), ui.wide(top = 2f))
 }
 
 /**
