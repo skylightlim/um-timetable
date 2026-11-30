@@ -125,6 +125,7 @@ object SettingsSheet {
             exams(h, context),
             if (signedIn) occurrences(h, context) else null,
             if (tt.courses.isEmpty()) null else shortForms(h, context),
+            if (tt.sessions.isEmpty() && Exams.all(context).isEmpty()) null else calendar(h, context),
             wheelRow(ui, "Class reminders", "A notification before class",
                 reminders.map { it.second }, reminders.indexOfFirst { it.first == ClassReminders.before(context) }.coerceAtLeast(0), { reminders[it].first != null },
                 choose = { i -> ClassReminders.setBefore(context, reminders[i].first) },
@@ -219,6 +220,44 @@ object SettingsSheet {
         }
         if (OtherAccounts.free(context) == null) return rows
         return rows + row(ui, "Mark another account", end = button(ui, "Add") { OtherAccounts.add(context) })
+    }
+
+    /**
+     * Google Calendar: the classes to the semester's last week of teaching and the exams to come, in the phone's
+     * calendar ([CalendarExport]). The first tap asks for the calendar and, with several, which; later ones offer to
+     * update them (after a new timetable, say) or take them out.
+     */
+    private fun calendar(h: SpectrumHost, context: Context): View {
+        val ui = h.ui
+        val added = CalendarExport.added(context)
+        fun done(text: String) {
+            android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
+            h.redraw()
+        }
+        fun put(cal: CalendarExport.Calendar) {
+            val (classes, exams) = runCatching { CalendarExport.put(context, cal) }.getOrElse { return done("Couldn't add them: ${it.message}") }
+            done("Added $classes classes and $exams ${if (exams == 1) "exam" else "exams"} to ${cal.name.ifBlank { cal.account }}.")
+        }
+        fun choose() {
+            val cals = CalendarExport.calendars(context)
+            when {
+                cals.isEmpty() -> done("No calendar on this phone to add them to.")
+                cals.size == 1 || cals.count { it.google && it.primary } == 1 && cals.size <= 2 -> put(cals.first())
+                else -> android.app.AlertDialog.Builder(context).setTitle("Add to which calendar?")
+                    .setItems(cals.map { if (it.name == it.account) it.name else "${it.name} · ${it.account}" }.toTypedArray()) { _, i -> put(cals[i]) }
+                    .setNegativeButton("Cancel", null).show()
+            }
+        }
+        return row(ui, "Google Calendar", end = chosen(ui, value(ui, if (added > 0) "Added" else "Add", added == 0))) {
+            h.withCalendar {
+                if (CalendarExport.added(context) == 0) return@withCalendar choose()
+                android.app.AlertDialog.Builder(context).setTitle("Your classes and exams are in your calendar")
+                    .setMessage("Update them after a new timetable or exams, or take them out.")
+                    .setPositiveButton("Update") { _, _ -> CalendarExport.lastCalendar(context)?.let(::put) ?: choose() }
+                    .setNeutralButton("Remove") { _, _ -> done("Took out ${CalendarExport.remove(context)} events.") }
+                    .setNegativeButton("Cancel", null).show()
+            }
+        }
     }
 
     private fun button(ui: Ui, text: String, onClick: () -> Unit) = ui.text(text, 14f, ui.p.accentText, ui.f.bodySemi).apply {

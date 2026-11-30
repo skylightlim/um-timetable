@@ -1433,7 +1433,22 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_CALENDAR) {
+            val then = calendarThen
+            calendarThen = null
+            if (grantResults.isNotEmpty() && grantResults.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) then?.invoke()
+        }
         render(keepScroll = true)
+    }
+
+    /** What waits for the calendar permission ([withCalendar]). */
+    private var calendarThen: (() -> Unit)? = null
+
+    override fun withCalendar(then: () -> Unit) {
+        val needed = arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+        if (needed.all { checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }) return then()
+        calendarThen = then
+        requestPermissions(needed, REQ_CALENDAR)
     }
 
     companion object {
@@ -1452,6 +1467,7 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
         const val EXTRA_FOLD = "fold"
         private const val REQ_LOGIN = 1
         private const val REQ_NOTIFY = 2
+        private const val REQ_CALENDAR = 5
         private const val REQ_MAYA = 3
         private const val REQ_TIMEEDIT = 4
         private const val REQ_EXAMS = 5

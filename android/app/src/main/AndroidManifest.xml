@@ -5,6 +5,9 @@
          non-wakeup alarms: while the phone sleeps they wait, and fire the moment
          the screen comes on. USE_EXACT_ALARM is granted at install on Android 13+. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- Settings › Google Calendar: the classes and exams put in the phone's calendar (CalendarExport). -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <!-- Vibration feedback at the strength chosen in Courses (Haptics). -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission

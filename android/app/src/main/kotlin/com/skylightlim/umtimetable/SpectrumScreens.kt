@@ -42,6 +42,8 @@ interface SpectrumHost : Host {
     /** MAYA, for the weekly timetable, or for the user's [exams] ([MayaActivity.EXTRA_EXAMS]). */
     fun openMaya(exams: Boolean = false)
     fun openTimeEdit()
+    /** [then], once the app may read and write the phone's calendar (asked for if need be). */
+    fun withCalendar(then: () -> Unit) = Unit
     fun enableNotifications()
     fun openAppSettings()
     /** The app's own "Mobile data & Wi‑Fi" page in Android's settings, where Background data is turned on. */
