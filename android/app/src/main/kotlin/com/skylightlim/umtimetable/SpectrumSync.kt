@@ -103,8 +103,9 @@ object SpectrumSync {
             // The phone can block an app's network while it's in the background (background data off,
             // Data Saver). That isn't a Spectrum problem, so the page explains the setting instead.
             blocked = background && networkBlocked(c)
-            error = "Couldn't reach Spectrum. Check your connection."
-            Log.w(TAG, "Spectrum unreachable (blockedInBackground=$blocked): ${e.message}")
+            val dns = NetworkHint.advice(c)
+            error = dns?.let { "Couldn't reach Spectrum. $it" } ?: "Couldn't reach Spectrum. Check your connection."
+            Log.w(TAG, "Spectrum unreachable (blockedInBackground=$blocked, privateDns=${NetworkHint.privateDns(c)}): ${e.message}")
         } catch (e: Exception) {
             error = "Sync failed: ${e.message}"
             Log.w(TAG, "Spectrum sync failed", e)

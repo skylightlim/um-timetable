@@ -329,7 +329,10 @@ object AutoAttendance {
             return
         }
         val error = answer.optString("error")
-        val why = AttendanceHistory.why(error)
+        // Out of reach on Wi-Fi with Private DNS set: what to change, said (and logged).
+        val dns = if (error == "unreachable") NetworkHint.advice(c) else null
+        if (dns != null) AttendanceLog.add(c, "unreachable with Private DNS ${NetworkHint.privateDns(c)} on Wi-Fi")
+        val why = AttendanceHistory.why(error) + (dns?.let { " $it" } ?: "")
         if (!Notify.allowed(c)) AttendanceLog.add(c, "notifications are off: the user isn't told")
         if (error == "signedout") Notify.post(c, Notify.ATTENDANCE, key, "Couldn't mark attendance · $what", "$why Tap to mark it yourself.", Notify.openSpectrum(c, url))
         else Notify.post(c, Notify.ATTENDANCE, key, "Couldn't mark attendance · $what", "$why Tap to scan the lecturer's QR code.", ScanActivity.pending(c, what, why, url, key))
