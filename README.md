@@ -27,7 +27,7 @@ Aplikasi jadual waktu tidak rasmi untuk pelajar UM · 马来亚大学学生的�
 | **Know what's next** | Your class right now, how long is left, and where to go after it. |
 | **See your whole week** | A clean week grid with UM's semester weeks and Kuala Lumpur's public holidays. Add your own plans to free slots. |
 | **Your exams too** | Sign in to MAYA once and your exams land on Day and Week, with the hall and when to be there. |
-| **Never miss a deadline** | Every Spectrum deadline in one list, counting down. Swipe one left to dismiss it. |
+| **Never miss a deadline** | Every Spectrum deadline in one list, counting down. Swipe one left to dismiss it; hold it to share it or put it in Google Calendar. |
 | **Keep up with each course** | News, marks, files and links, without digging through Spectrum. |
 | **Get reminded** | Notifications for deadlines, marks, news, new slides and notes, and your classes. |
 | **Check it at a glance** | Home-screen widgets: your next class and your week, and a countdown to your next exam. |
