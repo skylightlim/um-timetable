@@ -225,7 +225,9 @@ object WidgetRenderer {
             val code = listOf(exam.code, "Exam", exam.note.ifEmpty { if (exam.occ > 0) "Occ ${exam.occ}" else "" }).filter { it.isNotEmpty() }.joinToString(" · ")
             val through = if (live) java.time.Duration.between(exam.from, at).seconds / 60f / (exam.end - exam.start) else null
             card(label, left, name, exam.shortRoom, code, ink, through)
-            rv.setContentDescription(R.id.card, "$label, $left. $name, room ${MayaImport.roomName(exam.room)}. $code.")
+            // A tap on it: Week at the exam's week, as on the exam countdown.
+            rv.setOnClickPendingIntent(R.id.card, ExamWidget.openWeek(context, exam.date))
+            rv.setContentDescription(R.id.card, "$label, $left. $name, room ${MayaImport.roomName(exam.room)}. $code. Tap for its week.")
         } else if (offToday) {
             val words = offWords(holiday, week)
             // After revision and exam weeks come the next semester's classes, which the app doesn't have yet.
