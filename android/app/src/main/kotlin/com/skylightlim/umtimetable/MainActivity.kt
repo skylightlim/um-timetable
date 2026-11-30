@@ -598,12 +598,15 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
                     t.animate().scaleX(1f).scaleY(1f).spring(Motion.SETTLE).start()
                 }
             }
-            // A dot for each class in its course's colour. On Week they're in the grid below: their row goes, and
-            // the name and date grow into its room ([weekTileText]).
+            // A dot for each class in its course's colour (in an exam week, each exam). On Week they're in the grid
+            // below: their row goes, and the name and date grow into its room ([weekTileText]).
+            val onDate = LocalDate.now().plusDays(days.toLong())
+            val colours = if (examWeek(onDate)) Exams.on(this, onDate).map { e -> tt.courses.firstOrNull { it.code == e.code }?.color ?: p.accent }
+                else tt.day(d).map { it.course.color }
             val dots = ui.row(gap = 3f).apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(6))
                 if (onWeek) visibility = View.GONE
-                else for (s in tt.day(d)) addView(View(context).apply { background = ui.shape(s.course.color, 99f) }, LinearLayout.LayoutParams(ui.dp(6), ui.dp(6)))
+                else for (c in colours) addView(View(context).apply { background = ui.shape(c, 99f) }, LinearLayout.LayoutParams(ui.dp(6), ui.dp(6)))
             }
             val dayChip = chip(dayWords(d, days), name, date, dots).apply {
                 setOnClickListener { pickedDay = true; goDay(d) }
@@ -747,7 +750,7 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
         val line = when {
             log -> AttendanceLogPage.summary(this)
             page != null -> SpectrumScreens.summary(this, view)
-            view == "day" -> dayGlance(tt.day(sel))
+            view == "day" -> dateOf(sel).let { d -> if (examWeek(d)) examGlance(Exams.on(this, d)) else dayGlance(tt.day(sel)) }
             view == "week" -> weekLine(daysTo(1))
             else -> null
         }
@@ -1123,7 +1126,12 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
     }
 
     /** A day chip's words for TalkBack: "Monday 9 Nov, 3 classes". */
-    private fun dayWords(d: Int, days: Int) = timetable.day(d).size.let { k -> "${DAY_NAMES[d]} ${dateText(days)}, $k ${if (k == 1) "class" else "classes"}" }
+    private fun dayWords(d: Int, days: Int): String {
+        val date = LocalDate.now().plusDays(days.toLong())
+        // In an exam week, its exams (Day and Week show no classes then).
+        if (examWeek(date)) return Exams.on(this, date).size.let { k -> "${DAY_NAMES[d]} ${dateText(days)}, $k ${if (k == 1) "exam" else "exams"}" }
+        return timetable.day(d).size.let { k -> "${DAY_NAMES[d]} ${dateText(days)}, $k ${if (k == 1) "class" else "classes"}" }
+    }
 
     /** The Week chip's label for the week shown: "W3" and "of 14", or "Break", "Revision", "Exams"; and its words for TalkBack. */
     private fun semesterLabel(): Triple<String, String?, String> {

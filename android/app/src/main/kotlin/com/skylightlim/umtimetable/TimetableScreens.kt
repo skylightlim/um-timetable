@@ -267,13 +267,19 @@ internal fun splitDay(items: List<Triple<Int, Int, Any>>, isToday: Boolean, now:
 fun dayGlance(list: List<Session>): String =
     if (list.isEmpty()) "No classes" else "${list.size} ${if (list.size == 1) "class" else "classes"} · ${clockText(list.first().start)}–${clockText(list.last().end)}"
 
+/** A day of an exam week at a glance: "1 exam · 09:00–11:00", or "No exam". */
+fun examGlance(exams: List<Exam>): String =
+    if (exams.isEmpty()) "No exam" else "${exams.size} ${if (exams.size == 1) "exam" else "exams"} · ${clockText(exams.minOf { it.start })}–${clockText(exams.maxOf { it.end })}"
+
 object DayScreen {
     /** [day]'s page; [sample] instead of the saved plans (a still drawing's made-up ones). */
     fun build(h: Host, day: Int, sample: List<Plan>? = null): View {
         val ui = h.ui
         val p = ui.p
         val now = h.now()
-        val list = h.timetable.day(day)
+        // In an exam week, only the exams (and the user's plans), as on Week: no classes, no calendar card.
+        val exams = examWeek(h.dateOf(day))
+        val list = if (exams) emptyList() else h.timetable.day(day)
         val isToday = h.daysTo(day) == 0
         // A public holiday, or a week of UM's calendar without classes: said first, and the classes faded.
         val holiday = Holidays.on(h.dateOf(day))
@@ -281,21 +287,21 @@ object DayScreen {
         val off = holiday != null || week != null
         // The day's name and date are in the top bar.
         val page = ui.column().apply { setPadding(0, ui.dp(2), 0, 0) }
-        if (off) page.addView(offCard(ui, holiday, week), ui.wide(bottom = 14f))
+        if (holiday != null || (week != null && !exams)) page.addView(offCard(ui, holiday, week), ui.wide(bottom = 14f))
         // The class in progress or the next one is for the week the strip starts on, not another one swiped to, nor a day off.
         val home = !off && h.weekShift == 0 && day == homeDay(h.timetable, now)
         val status = if (home) h.timetable.status(now) else null
         if (home && status == null) page.addView(noTimetable(ui), ui.wide(bottom = 18f))
-        if (list.isEmpty()) page.addView(ui.text("No classes", 15f, p.muted), ui.wide(top = 12f))
-
         // The day's classes and the user's plans for that date, with the free time between: what's still to
         // come in time order, the class in progress or the next one lifted, and what's finished under it all.
         val date = h.dateOf(day)
         val plans = Plans.on(sample ?: Plans.all(ui.context), date)
         // The user's exams that day, from MAYA ([Exams]), set out as classes are.
-        val exams = Exams.on(ui.context, date)
+        val dayExams = Exams.on(ui.context, date)
+        if (exams) { if (dayExams.isEmpty()) page.addView(ui.text("No exam today", 15f, p.muted), ui.wide(top = 12f)) }
+        else if (list.isEmpty()) page.addView(ui.text("No classes", 15f, p.muted), ui.wide(top = 12f))
         val items = (list.map { Triple(it.start, it.end, it as Any) } + plans.map { Triple(it.start, it.end, it as Any) } +
-            exams.map { Triple(it.start, it.end, it as Any) }).sortedBy { it.first }
+            dayExams.map { Triple(it.start, it.end, it as Any) }).sortedBy { it.first }
         val (finished, ahead) = splitDay(items, isToday && !off, now.min)
         val lifted = status?.session?.takeIf { it in list }
         val agenda = ui.column(gap = 8f)
