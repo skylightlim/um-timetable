@@ -10,12 +10,14 @@ import java.io.File
 /**
  * Sign out: everything the app keeps on the phone goes, and it starts again as if just installed.
  * That's the Spectrum sign-in and its data, the timetable, the plans, the settings, and the web pages' cookies,
- * storage and cache (so TimeEdit, MAYA and Microsoft are signed out too), and the other accounts the scanner marks ([OtherAccounts]). Files the user saved to
- * Downloads are theirs and stay. Runs on the main thread (the web cache needs a WebView).
+ * storage and cache (so TimeEdit, MAYA and Microsoft are signed out too), the other accounts the scanner marks ([OtherAccounts]),
+ * and the classes and exams put in the phone's calendar ([CalendarExport]). Files the user saved to Downloads are theirs and stay. Runs on the main thread (the web cache needs a WebView).
  */
 object AppReset {
     fun run(c: Context) {
         OtherAccounts.forgetAll(c)
+        // Before the settings go, with the events' ids: without them, adding again would double the events.
+        runCatching { CalendarExport.remove(c) }
         SpectrumSyncJob.cancel(c)
         SpectrumStore.signOut(c)
         SecureStore.clear(c)
