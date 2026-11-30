@@ -115,7 +115,9 @@ To release a new version of the app, once the user asks:
 - Spectrum never shows students a session's QR code itself; some lecturers put it on the attendance page
   as a picture (another student asked for it to be used; the user's own pages have none, all 16 checked
   6 Nov 2026). When a first try doesn't mark, auto attendance reads the pictures on the activity's page
-  and the session's, and marks with the code's link; the log's `"qr"` says what it found. A rotating code
+  (all of it: the closed blocks panel, collapsed panels, templates, lazy pictures, links to picture files),
+  the session's, and the course section's the activity is in (its breadcrumb link), and marks with the
+  code's link; the log's `"qr"` says what it found and where (`qr.png (panel)`). A rotating code
   is no picture: its session shows a password box instead of the Submit link, which the script doesn't
   fill in (it says notopen).
 - The attendance QR scanner (`ScanActivity`) also marks the other accounts added in Settings

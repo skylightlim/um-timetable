@@ -50,8 +50,9 @@ import kotlin.concurrent.thread
  * Spectrum sign-in (Microsoft signs it in again when Spectrum's session has run out) and runs
  * assets/attendance-mark.js there. Marked or not, a notification says so, and what stopped it:
  * a session not open yet, a lecturer's password, a QR code, the campus network only. When that first try
- * doesn't mark it, the pictures on the activity's page and the session's are read for the session's QR
- * code ([AttendanceCode], [pageCode]): a lecturer who put it there has put its password in it, and the
+ * doesn't mark it, the pictures on the activity's page (its closed panels and collapsed sections too), the
+ * session's and the course section's the activity is in are read for the session's QR code
+ * ([AttendanceCode], [pageCode]): a lecturer who put it there has put its password in it, and the
  * code's link marks the user with no one touching the phone. Still not marked, a tap on the notification
  * opens the QR scanner for that class ([ScanActivity]): the lecturer's code marks it from there.
  *

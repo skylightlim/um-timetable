@@ -6,9 +6,10 @@
 // {error, detail, rows}. Dry, it only says what it found on this page and opens nothing: opening the link
 // can already mark the student. rows: the page's sessions as text, for the app's log.
 //
-// Not marked (and dry), the answer also has images: the pictures on this page and on the session's own
-// (its description), where a lecturer may have put the session's QR code. Each is {src, data} (base64,
-// read with the student's session) or {src, url} (another site's, for the app to fetch). The app reads
+// Not marked (and dry), the answer also has images: the pictures on this page (in its closed panels and
+// collapsed sections too), on the session's own (its description) and in the course section the activity is
+// in, where a lecturer may have put the session's QR code. Each is {src, data} (base64, read with the
+// student's session) or {src, url} (another site's, for the app to fetch); src says where it was. The app reads
 // them for a code (AttendanceCode) and, finding one, sends {"dry": false, "link": …}: on any Spectrum page
 // the script then opens that link instead, the session's link the code holds
 // (attendance.php?qrpass=…&sessid=…), which marks the student at once or shows the form with the code's
@@ -22,7 +23,7 @@
   const RECORDED = /attendance in this session has been recorded|already submitted your attendance/i;
   /** Answers a code on the page might get past (not a session that isn't open, nor the network). */
   const PICTURES_FOR = new Set(['password', 'qr', 'notopen', 'nostatus', 'failed']);
-  /** The session pages opened on the way (the form), whose pictures count too. */
+  /** The session pages opened on the way (the form), whose pictures count too: [doc, 'session', its address]. */
   const opened = [];
 
   // Spectrum's error pages (a QR code expired, a session already marked) come with HTTP 404 and say what's
@@ -61,46 +62,131 @@
     }
     const anchors = [...document.querySelectorAll('a[href*="/mod/attendance/attendance.php"]')].filter(a => /[?&]sessid=\d+/.test(a.href));
     const links = anchors.map(a => a.href);
-    if (dry) return { ok: false, dry: true, links: links.length, title: document.title, rows: rows(), images: await pictures([document]) };
+    if (dry) return { ok: false, dry: true, links: links.length, title: document.title, rows: rows(), images: await pictures([[document, 'page']]) };
     const answer = (links.length ? await settle(await text(links[0]), anchors[0]) : already()) || { error: 'notopen' };
-    if (!answer.ok && PICTURES_FOR.has(answer.error)) answer.images = await pictures([document, ...opened]);
+    if (!answer.ok && PICTURES_FOR.has(answer.error)) answer.images = await pictures([[document, 'page'], ...opened]);
     return answer;
   }
 
   /**
-   * The pictures in [docs]' main parts, at most 8, where a session's QR code may be: Spectrum's own (a
-   * lecturer's upload, read with the student's session, or a picture written into the page) as base64,
-   * another site's as its address. Moodle's icons and people's pictures are left out, and SVGs, which the
-   * app can't read.
+   * The course section the activity is in, read (its link in the page's breadcrumb, "course/section.php?id=…"),
+   * as [doc, 'section', its address], or null: a lecturer may put the code there, beside the activity's link, in a section that's closed on the
+   * course page.
+   */
+  async function sectionPage() {
+    const link = [...document.querySelectorAll('.breadcrumb a[href], nav a[href]')].map(a => new URL(a.href, location.href))
+      .find(u => u.origin === location.origin && u.pathname === '/course/section.php' && u.searchParams.get('id'));
+    if (!link) return null;
+    try {
+      const r = await text(link.href);
+      return r.status === 200 ? [page(r.html), 'section', r.url] : null;
+    } catch (_) { return null; }
+  }
+
+  /** Pictures read at most, and their size in all (base64), so a page full of photos can't hold the app up. */
+  const MOST = 12;
+  const MOST_BYTES = 12e6;
+
+  /**
+   * The pictures where a session's QR code may be, from [docs] ([doc, where, address]) and then the course
+   * section the activity is in ([sectionPage]): Spectrum's own (a lecturer's upload, read with the student's
+   * session, or a picture written into the page) as base64, another site's as its address. Each page's main
+   * part goes first, then the rest of it: the blocks panel (closed until opened), and collapsed sections and
+   * panels, which are on the page all along, only hidden. Pictures put in as files (a link to qr.png) count
+   * too, and on each, square ones (a code is) go first. Moodle's icons, logos and people's pictures are left
+   * out, and SVGs, which the app can't read.
    */
   async function pictures(docs) {
     const out = [];
     const seen = new Set();
-    for (const doc of docs) {
-      const root = doc.querySelector('[role=main], #region-main') || doc.body;
-      for (const img of root ? root.querySelectorAll('img') : []) {
-        if (out.length >= 8) return out;
-        let url;
-        try { url = new URL(img.getAttribute('src') || '', location.href); } catch (_) { continue; }
-        if (seen.has(url.href) || img.matches('.icon, .userpicture, .activityicon')) continue;
-        seen.add(url.href);
-        const src = url.protocol === 'data:' ? 'a picture in the page' : (url.origin === location.origin ? '' : url.host) + url.pathname.split('/').pop();
-        try {
-          if (url.protocol === 'data:') {
-            const m = /^data:image\/(png|jpe?g|gif|webp|bmp);base64,(.*)$/is.exec(url.href);
-            if (m) out.push({ src, data: m[2] });
-          } else if (url.origin === location.origin) {
-            if (/^\/(theme|pix|user\/pix\.php|lib\/)/.test(url.pathname)) continue;
-            const r = await fetch(url.href, { credentials: 'include' });
-            const blob = await r.blob();
-            if (r.ok && /^image\/(?!svg)/.test(blob.type) && blob.size < 4e6) out.push({ src, data: await base64(blob) });
-          } else if (/^https?:$/.test(url.protocol)) {
-            out.push({ src, url: url.href });
-          }
-        } catch (_) { /* a picture that won't load isn't a code */ }
+    let bytes = 0;
+    const section = await sectionPage();
+    for (const [doc, where, base = location.href] of section ? [...docs, section] : docs) {
+      const main = doc.querySelector('[role=main], #region-main');
+      for (const [root, part] of [[main, where], [doc.body, where === 'page' ? 'panel' : where]]) {
+        if (!root) continue;
+        for (const found of byShape(sources(root))) {
+          if (out.length >= MOST || bytes >= MOST_BYTES) return out;
+          let url;
+          try { url = new URL(found.src, base); } catch (_) { continue; }
+          if (seen.has(url.href)) continue;
+          seen.add(url.href);
+          const name = url.protocol === 'data:' ? 'a picture in the page' : (url.origin === location.origin ? '' : url.host) + url.pathname.split('/').pop();
+          const src = (found.file ? 'file ' : '') + name + ' (' + part + ')';
+          try {
+            if (url.protocol === 'data:') {
+              const m = /^data:image\/(png|jpe?g|gif|webp|bmp);base64,(.*)$/is.exec(url.href);
+              if (m) { out.push({ src, data: m[2] }); bytes += m[2].length; }
+            } else if (url.origin === location.origin) {
+              if (/^\/(theme|pix|user\/pix\.php|lib\/)|\/core_admin\/logo/.test(url.pathname)) continue;
+              const r = await fetch(url.href, { credentials: 'include' });
+              const blob = await r.blob();
+              if (r.ok && /^image\/(?!svg)/.test(blob.type) && blob.size < 4e6) {
+                const data = await base64(blob);
+                out.push({ src, data });
+                bytes += data.length;
+              }
+            } else if (/^https?:$/.test(url.protocol)) {
+              out.push({ src, url: url.href });
+            }
+          } catch (_) { /* a picture that won't load isn't a code */ }
+        }
       }
     }
     return out;
+  }
+
+  /**
+   * The picture addresses in [root], and in the templates in it (kept for later, not on the page yet):
+   * pictures (a lazy one's real address, the largest of a set), picture sets, background pictures, and links
+   * to picture files. Icons and people's pictures left out.
+   */
+  function sources(root) {
+    const out = [];
+    for (const scope of [root, ...[...root.querySelectorAll('template')].map(t => t.content)]) {
+      for (const img of scope.querySelectorAll('img')) {
+        if (img.matches('.icon, .userpicture, .activityicon, .logo, .navbar-brand img')) continue;
+        const real = ['data-src', 'data-original', 'data-lazy-src', 'src'].map(a => img.getAttribute(a))
+          .find(v => v && !/^data:image\/gif/.test(v));
+        // A lazy picture's size on the page is its stand-in's (a 1-pixel GIF until it's scrolled to), not its own.
+        if (real) out.push({ src: real, el: img, lazy: real !== img.getAttribute('src') });
+        const set = img.getAttribute('srcset') || img.getAttribute('data-srcset');
+        if (set) out.push({ src: largest(set), el: img });
+      }
+      for (const source of scope.querySelectorAll('picture source[srcset]')) out.push({ src: largest(source.getAttribute('srcset')), el: source });
+      for (const el of scope.querySelectorAll('[style*="url("]')) {
+        const m = /background(?:-image)?\s*:[^;]*url\(\s*['"]?([^'")]+)['"]?\s*\)/i.exec(el.getAttribute('style') || '');
+        if (m) out.push({ src: m[1], el });
+      }
+      for (const a of scope.querySelectorAll('a[href]')) {
+        if (/\.(png|jpe?g|gif|webp|bmp)(?:[?#]|$)/i.test(a.getAttribute('href'))) out.push({ src: a.getAttribute('href'), el: a, file: true });
+      }
+    }
+    return out;
+  }
+
+  /** The largest picture in a srcset ("qr-200.png 200w, qr-800.png 800w"). */
+  function largest(set) {
+    return set.split(',').map(part => part.trim().split(/\s+/)).filter(p => p[0])
+      .map(([src, size]) => ({ src, n: parseFloat(size) || 1 })).sort((a, b) => b.n - a.n)[0]?.src || '';
+  }
+
+  /**
+   * [found] with square pictures first (a QR code is square), then those of unknown shape, then the rest; too
+   * small to hold a code (under 48 px, where the size is known) left out. Sizes known: a picture loaded on
+   * this page, or one whose width and height the page gives.
+   */
+  function byShape(found) {
+    const size = el => {
+      const w = el.naturalWidth || Number(el.getAttribute?.('width')) || 0;
+      const h = el.naturalHeight || Number(el.getAttribute?.('height')) || 0;
+      return w && h ? [w, h] : null;
+    };
+    return found.map(f => ({ f, s: f.el && f.el.tagName === 'IMG' && !f.lazy ? size(f.el) : null }))
+      .filter(({ s }) => !s || Math.min(...s) >= 48)
+      .map(({ f, s }) => ({ f, rank: !s ? 1 : Math.max(...s) / Math.min(...s) <= 1.3 ? 0 : 2 }))
+      .sort((a, b) => a.rank - b.rank)
+      .map(({ f }) => f);
   }
 
   const base64 = blob => new Promise((done, fail) => {
@@ -116,7 +202,7 @@
    */
   async function settle(first, anchor) {
     const doc = page(first.html);
-    opened.push(doc);
+    opened.push([doc, 'session', first.url]);
     if (RECORDED.test(first.html)) return { ok: true, status: (already(doc) || {}).status || '' };
     const form = doc.querySelector('form input[name="sessid"]')?.form;
     if (!form) return trouble(doc) || { error: 'failed', detail: 'no form at ' + new URL(first.url).pathname + (first.status === 200 ? '' : ' (HTTP ' + first.status + ')') };
