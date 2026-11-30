@@ -149,6 +149,13 @@ object WidgetRenderer {
         val rv = RemoteViews(pkg, R.layout.widget)
         val k = colors(context, look)
         val f = faces(context)
+        // Every view's state on every update: the home screen applies it over the views it already shows (the last
+        // minute's, or another size's after a resize), so anything left unsaid stays as it was: a class's progress bar
+        // after the class, a tutorial's ring round a lecture, the foot gone after a short size.
+        for (id in intArrayOf(R.id.card_ring, R.id.progress, R.id.grid, R.id.alert, R.id.today, R.id.countdown, R.id.room, R.id.code, R.id.label, R.id.name)) {
+            rv.setViewVisibility(id, View.GONE)
+        }
+        rv.setViewVisibility(R.id.footer, View.VISIBLE)
         // Days off (a holiday, a break week) are passed over for the next class; on a weekday off, the card says why.
         val holiday = Holidays.on(date)
         val week = weekOff(date)

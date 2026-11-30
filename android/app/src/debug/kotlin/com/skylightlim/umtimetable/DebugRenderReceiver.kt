@@ -331,8 +331,10 @@ class DebugRenderReceiver : BroadcastReceiver() {
             if (intent.hasExtra("fromW")) {
                 val fw = intent.getIntExtra("fromW", 146).toFloat()
                 val fh = intent.getIntExtra("fromH", 211).toFloat()
-                val before = if (exam) ExamWidgetRenderer.build(context, Timetable.load(context), exams, date.atStartOfDay().plusMinutes(now.min.toLong()), fw, fh, look, unit)
-                    else WidgetRenderer.build(context, Timetable.load(context), now, fw, fh, look, date, exams)
+                // --ei fromMin: and at that time of the day (a class in progress, say, before it ends).
+                val thenMin = intent.getIntExtra("fromMin", now.min.toInt())
+                val before = if (exam) ExamWidgetRenderer.build(context, Timetable.load(context), exams, date.atStartOfDay().plusMinutes(thenMin.toLong()), fw, fh, look, unit)
+                    else WidgetRenderer.build(context, Timetable.load(context), Now(now.dow, thenMin.toFloat()), fw, fh, look, date, exams)
                 frame.removeView(view)
                 val old = before.apply(ctx, frame)
                 frame.addView(old, FrameLayout.LayoutParams(w, h))
