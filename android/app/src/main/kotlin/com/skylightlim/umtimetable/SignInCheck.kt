@@ -44,9 +44,9 @@ object SignInCheck {
 
     /** The check itself, off the main thread: a notification when Microsoft wants the user to sign in again. */
     fun run(c: Context) {
-        val answer = AutoAttendance.mark(c, PAGE, dry = true)
+        val answer = AutoAttendance.mark(c, PAGE, dry = true, openOnly = true)
         val error = answer.optString("error")
-        AttendanceLog.add(c, "sign-in check: ${if (error.isEmpty()) "signed in" else error}")
+        AttendanceLog.add(c, "sign-in check: ${if (error.isEmpty()) "signed in" else error} (${answer.optString("pages")})")
         if (error != "signedout") return
         Notify.post(
             c, Notify.ATTENDANCE, "signin-check", "Sign in to Spectrum again",

@@ -403,9 +403,10 @@ object AutoAttendance {
      * off the main thread) until it has an answer, at most about a minute and a half. Errors of its own:
      * signedout (Microsoft wants the user), blocked (Android cut the app's network), unreachable. The answer
      * lists the pages it went through; marked with the page's QR code, it says so ("qr", and "first": what
-     * the first try ran into).
+     * the first try ran into). With [openOnly], [url] is any page of Spectrum's and the answer is only whether it
+     * opens, so whether the user is signed in ([SignInCheck]): ok, or one of those errors.
      */
-    fun mark(c: Context, url: String, dry: Boolean): JSONObject {
+    fun mark(c: Context, url: String, dry: Boolean, openOnly: Boolean = false): JSONObject {
         val main = Handler(Looper.getMainLooper())
         val done = CountDownLatch(1)
         var answer = JSONObject().put("error", "unreachable")
@@ -432,6 +433,12 @@ object AutoAttendance {
                     val u = Uri.parse(page)
                     lastHost = u.host.orEmpty()
                     pages += "$lastHost${u.path.orEmpty()}"
+                    if (openOnly) {
+                        val path = u.path.orEmpty()
+                        // Past Spectrum's own sign-in pages, it's a page only a signed-in student sees.
+                        if (lastHost == Uri.parse(Spectrum.SITE).host && !path.startsWith("/login/") && !path.startsWith("/auth/")) finish(JSONObject().put("ok", true))
+                        return
+                    }
                     if (asked || lastHost != Uri.parse(Spectrum.SITE).host || u.path != "/mod/attendance/view.php") return
                     asked = true
                     ask(web, dry) { answer ->
