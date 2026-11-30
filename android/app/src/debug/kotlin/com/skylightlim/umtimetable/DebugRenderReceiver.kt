@@ -279,17 +279,21 @@ class DebugRenderReceiver : BroadcastReceiver() {
      * dp, else at each size the placed widgets are shown at (logged as "widget sizes"), else 4×4's 340×420:
      * widget-WxH.png, -dark with --ez dark true (the phone's dark mode; --es look light|dark|auto instead of the app's
      * choice, which may hold it to one). --ei dow/min pretend it's another time of the week; --es date YYYY-MM-DD
-     * (with --ei min) another day, holidays and UM's weeks without classes included.
+     * (with --ei min) another day, holidays and UM's weeks without classes included. --es kind exam draws the exam
+     * countdown instead (exam-WxH.png); --es exams '<json array, as files/exams.json>' stands in for the saved exams.
      */
     private fun widget(context: Context, intent: Intent) {
         val manager = android.appwidget.AppWidgetManager.getInstance(context)
-        val placed = manager.getAppWidgetIds(android.content.ComponentName(context, TimetableWidget::class.java)).flatMap { id ->
+        val exam = intent.getStringExtra("kind") == "exam"
+        val provider = if (exam) ExamWidget::class.java else TimetableWidget::class.java
+        val placed = manager.getAppWidgetIds(android.content.ComponentName(context, provider)).flatMap { id ->
             @Suppress("DEPRECATION")
             manager.getAppWidgetOptions(id).getParcelableArrayList<android.util.SizeF>(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_SIZES).orEmpty()
         }.distinct()
         Log.i("UMTimetable", "widget sizes: $placed")
         val sizes = if (intent.hasExtra("w")) listOf(android.util.SizeF(intent.getIntExtra("w", 340).toFloat(), intent.getIntExtra("h", 420).toFloat()))
-            else placed.ifEmpty { listOf(android.util.SizeF(340f, 420f)) }
+            else placed.ifEmpty { listOf(if (exam) android.util.SizeF(190f, 200f) else android.util.SizeF(340f, 420f)) }
+        val exams = intent.getStringExtra("exams")?.let { j -> org.json.JSONArray(j).let { a -> (0 until a.length()).map { Exam.from(a.getJSONObject(it)) } } } ?: Exams.all(context)
         val dark = intent.getBooleanExtra("dark", false)
         val ctx = context.createConfigurationContext(android.content.res.Configuration(context.resources.configuration).apply {
             uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
@@ -308,13 +312,15 @@ class DebugRenderReceiver : BroadcastReceiver() {
             val h = (size.height * d).toInt()
             val frame = FrameLayout(ctx).apply { setBackgroundColor(0xFF5C6F8A.toInt()) }
             val look = intent.getStringExtra("look")?.let { l -> Look.entries.firstOrNull { it.name.equals(l, true) } } ?: Look.load(context)
-            val view = WidgetRenderer.build(context, Timetable.load(context), now, size.width, size.height, look, date).apply(ctx, frame)
+            val views = if (exam) ExamWidgetRenderer.build(context, Timetable.load(context), exams, date.atStartOfDay().plusMinutes(now.min.toLong()), size.width, size.height, look)
+                else WidgetRenderer.build(context, Timetable.load(context), now, size.width, size.height, look, date, exams)
+            val view = views.apply(ctx, frame)
             frame.addView(view, FrameLayout.LayoutParams(w, h))
             frame.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
             frame.layout(0, 0, w, h)
             val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             frame.draw(Canvas(bitmap))
-            save(context, bitmap, "widget-${size.width.toInt()}x${size.height.toInt()}${if (dark) "-dark" else ""}")
+            save(context, bitmap, "${if (exam) "exam" else "widget"}-${size.width.toInt()}x${size.height.toInt()}${if (dark) "-dark" else ""}")
         }
     }
 

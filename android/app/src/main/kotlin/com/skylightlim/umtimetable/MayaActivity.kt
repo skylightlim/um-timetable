@@ -200,6 +200,7 @@ class MayaActivity : WebScreen() {
             return
         }
         Exams.replace(this, days, found)
+        TimetableWidget.updateAll(this) // the widgets show the next exam
         val range = "${dateLabel(days.start)} to ${dateLabel(days.endInclusive)}"
         if (found.isEmpty()) {
             AlertDialog.Builder(this)

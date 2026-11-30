@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -26,6 +27,10 @@ data class Exam(
     val early: Int = 0,
 ) {
     val endsAt get() = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() + end * 60_000L
+
+    /** When it starts and ends. */
+    val from: LocalDateTime get() = date.atStartOfDay().plusMinutes(start.toLong())
+    val until: LocalDateTime get() = date.atStartOfDay().plusMinutes(end.toLong())
 
     /** The room for a card's room column: "Dewan 4" for the exam building's halls, else as a class's room. */
     val shortRoom: String get() = HALL.find(room)?.let { "Dewan ${it.groupValues[1]}" } ?: MayaImport.shortRoom(room)
@@ -64,6 +69,9 @@ object Exams {
 
     /** The exams from [monday] to that Friday. */
     fun inWeek(c: Context, monday: LocalDate): List<Exam> = all(c).filter { it.date >= monday && it.date < monday.plusDays(5) }
+
+    /** The exam in progress at [at], or else the next one; null once they're all over. [exams] in order, as [all] gives them. */
+    fun next(exams: List<Exam>, at: LocalDateTime): Exam? = exams.firstOrNull { it.until > at }
 
     /** The exams from today on, in order. */
     fun ahead(c: Context): List<Exam> = LocalDate.now().let { today -> all(c).filter { it.date >= today } }

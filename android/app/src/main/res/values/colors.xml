@@ -6,6 +6,7 @@
     <color name="w_bg">#FFFFFFFF</color>
     <color name="w_col">#FFE8ECF0</color>
     <color name="w_line">#FFD6DCE3</color>
+    <color name="w_text">#FF141A22</color>
     <color name="w_muted">#FF5A6573</color>
     <color name="w_accent">#FFEFB810</color>
     <color name="ic_bg">#FF223E99</color>

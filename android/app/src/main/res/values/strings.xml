@@ -3,4 +3,6 @@
     <string name="app_name">马大牛逼</string>
     <string name="widget_name">马大牛逼</string>
     <string name="widget_description">Next class, hours of class left today, and your week.</string>
+    <string name="widget_exam_name">Exam countdown</string>
+    <string name="widget_exam_description">Days, hours and minutes to your next exam, from MAYA, and the ones after it.</string>
 </resources>

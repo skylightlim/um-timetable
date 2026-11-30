@@ -55,9 +55,9 @@ object WidgetRenderer {
     private val HEADS = intArrayOf(R.id.h1, R.id.h2, R.id.h3, R.id.h4, R.id.h5)
 
     /** The theme's light and dark palettes; the same one twice when Settings holds the look to Light or Dark. */
-    private class Colors(val light: Palette, val dark: Palette)
+    internal class Colors(val light: Palette, val dark: Palette)
 
-    private fun colors(c: Context, look: Look): Colors {
+    internal fun colors(c: Context, look: Look): Colors {
         val scheme = Scheme.load(c)
         val light = scheme.applyTo(Palette.LIGHT)
         val dark = scheme.applyTo(Palette.DARK)
@@ -69,12 +69,12 @@ object WidgetRenderer {
     }
 
     /** [id]'s picture (or shape) in the theme's colour [of]. */
-    private fun RemoteViews.tint(id: Int, k: Colors, of: (Palette) -> Int) = setColorInt(id, "setColorFilter", of(k.light), of(k.dark))
+    internal fun RemoteViews.tint(id: Int, k: Colors, of: (Palette) -> Int) = setColorInt(id, "setColorFilter", of(k.light), of(k.dark))
 
-    private fun RemoteViews.backTint(id: Int, k: Colors, of: (Palette) -> Int) =
+    internal fun RemoteViews.backTint(id: Int, k: Colors, of: (Palette) -> Int) =
         setColorStateList(id, "setBackgroundTintList", ColorStateList.valueOf(of(k.light)), ColorStateList.valueOf(of(k.dark)))
 
-    private class Faces(c: Context) {
+    internal class Faces(c: Context) {
         val r = c.resources
         val sign: Typeface = r.getFont(R.font.bigshoulders_800)
         val body: Typeface = r.getFont(R.font.instrumentsans_400)
@@ -85,14 +85,14 @@ object WidgetRenderer {
     }
 
     @Volatile private var faces: Faces? = null
-    private fun faces(c: Context) = faces ?: Faces(c.applicationContext).also { faces = it }
+    internal fun faces(c: Context) = faces ?: Faces(c.applicationContext).also { faces = it }
 
     /**
      * [text] as a picture: white on clear in [face], [size] dp, no wider than [max] dp (ending in "…" past it,
      * after up to [lines] lines). Its top is the capitals' top, so pictures side by side line up by their
      * capitals, as the app's cards do. An alpha-only bitmap: a quarter of the memory, and tinted all the same.
      */
-    private fun draw(c: Context, text: String, face: Typeface, size: Float, max: Float, lines: Int = 1, spacing: Float = 0f): Bitmap {
+    internal fun draw(c: Context, text: String, face: Typeface, size: Float, max: Float, lines: Int = 1, spacing: Float = 0f): Bitmap {
         val m = c.resources.displayMetrics
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = face
@@ -116,31 +116,34 @@ object WidgetRenderer {
     }
 
     /** How wide [text] is on one line, in dp. */
-    private fun measure(c: Context, text: String, face: Typeface, size: Float): Float {
+    internal fun measure(c: Context, text: String, face: Typeface, size: Float): Float {
         val d = c.resources.displayMetrics.density
         return TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face; textSize = size * d }.measureText(text) / d
     }
 
-    private fun Bitmap.dp(c: Context) = height / c.resources.displayMetrics.density
-    private fun Bitmap.wide(c: Context) = width / c.resources.displayMetrics.density
+    internal fun Bitmap.dp(c: Context) = height / c.resources.displayMetrics.density
+    internal fun Bitmap.wide(c: Context) = width / c.resources.displayMetrics.density
 
     /** [id] showing [text] as a picture ([draw]) in the theme's colour [of]. */
-    private fun RemoteViews.picture(
+    internal fun RemoteViews.picture(
         c: Context, id: Int, k: Colors, text: String, face: Typeface, size: Float, max: Float,
         lines: Int = 1, spacing: Float = 0f, of: (Palette) -> Int,
-    ): Bitmap = draw(c, text, face, size, max, lines, spacing).also {
-        setImageViewBitmap(id, it)
+    ): Bitmap = draw(c, text, face, size, max, lines, spacing).also { show(id, k, it, of) }
+
+    /** [id] showing [picture] (from [draw]) in the theme's colour [of]. */
+    internal fun RemoteViews.show(id: Int, k: Colors, picture: Bitmap, of: (Palette) -> Int) {
+        setImageViewBitmap(id, picture)
         tint(id, k, of)
         setViewVisibility(id, View.VISIBLE)
     }
 
     /**
-     * The widget at [widthDp] × [heightDp] on [date] (today, which [now] is a time of); [look] instead of the
-     * one chosen in Settings (a debug drawing's).
+     * The widget at [widthDp] × [heightDp] on [date] (today, which [now] is a time of), with the user's [exams];
+     * [look] instead of the one chosen in Settings (a debug drawing's).
      */
     fun build(
         context: Context, timetable: Timetable, now: Now, widthDp: Float, heightDp: Float,
-        look: Look = Look.load(context), date: LocalDate = LocalDate.now(),
+        look: Look = Look.load(context), date: LocalDate = LocalDate.now(), exams: List<Exam> = Exams.all(context),
     ): RemoteViews {
         val pkg = context.packageName
         val rv = RemoteViews(pkg, R.layout.widget)
@@ -151,20 +154,29 @@ object WidgetRenderer {
         val week = weekOff(date)
         val offToday = now.dow in 1..5 && (holiday != null || week != null)
         val st = timetable.status(now) { dayOff(date.plusDays(it.toLong())) }
-        val s = st?.session?.takeUnless { offToday }
+        // An exam in progress, or the next one when it comes before the next class (as in revision and exam
+        // weeks, whose classes are passed over): the card is the exam's.
+        val at = date.atStartOfDay().plusSeconds((now.min * 60).toLong())
+        val exam = Exams.next(exams, at)?.takeIf { e ->
+            e.from <= at || st == null || st.phase != Phase.IN_CLASS && e.from < at.plusMinutes(st.minutesAway.toLong())
+        }
+        val examCourse = exam?.let { e -> timetable.courses.firstOrNull { it.code == e.code } }
+        val s = st?.session?.takeUnless { offToday || exam != null }
         val inner = widthDp - 2 * PAD
         val cardInner = inner - 2 * CARD_PAD_H
         rv.backTint(android.R.id.background, k) { it.surface }
 
-        // The card: a lecture's filled with its colour, a tutorial's tinted with its colour round it (as on Day);
-        // before there's a timetable, the accent; on a day off, the accent's tint (as Day's card for it).
+        // The card: a lecture's or an exam's filled with its colour, a tutorial's tinted with its colour round it
+        // (as on Day); before there's a timetable, the accent; on a day off, the accent's tint (as Day's card for it).
         val tutorial = s?.isTutorial == true
         val ink: (Palette) -> Int = when {
+            exam != null && examCourse != null -> { p -> p.ink }
             s == null -> { p -> p.accentInk }
             tutorial -> { p -> p.text }
             else -> { p -> p.ink }
         }
         when {
+            exam != null -> if (examCourse != null) rv.setInt(R.id.card_bg, "setColorFilter", examCourse.color) else rv.tint(R.id.card_bg, k) { it.accent }
             offToday -> rv.tint(R.id.card_bg, k) { Palette.mix(it.accent, it.surface, 0.16f) }
             s == null -> rv.tint(R.id.card_bg, k) { it.accent }
             tutorial -> {
@@ -178,9 +190,40 @@ object WidgetRenderer {
         // Short widgets keep the name to one line.
         val nameLines = if (heightDp >= 230f) 2 else 1
         var cardH = 2 * CARD_PAD_V
-        if (offToday) {
+        /** A class's or an exam's card: [label] and [left] over its name and room, its [code] line, how far through. */
+        fun card(label: String, left: String, name: String, room: String, code: String, codeOf: (Palette) -> Int, progress: Float?) {
+            val leftPic = rv.picture(context, R.id.countdown, k, left.uppercase(), f.bold, 11f, cardInner * 0.5f, spacing = 0.12f, of = ink)
+            cardH += rv.picture(context, R.id.label, k, label.uppercase(), f.bold, 11f, cardInner - leftPic.wide(context) - 10f, spacing = 0.12f, of = ink).dp(context)
+            val roomPic = rv.picture(context, R.id.room, k, room, f.sign, 34f, cardInner * 0.45f, of = ink)
+            val namePic = rv.picture(context, R.id.name, k, name, f.semi, 17f, cardInner - roomPic.wide(context) - 10f, lines = nameLines, of = ink)
+            cardH += 10f + maxOf(namePic.dp(context), roomPic.dp(context))
+            cardH += 8f + rv.picture(context, R.id.code, k, code, f.mono, 11f, cardInner, of = codeOf).dp(context)
+            if (progress != null) {
+                rv.setViewVisibility(R.id.progress, View.VISIBLE)
+                rv.setProgressBar(R.id.progress, 1000, (progress * 1000).toInt(), false)
+                rv.setColorStateList(R.id.progress, "setProgressTintList", ColorStateList.valueOf(ink(k.light)), ColorStateList.valueOf(ink(k.dark)))
+                rv.setColorStateList(R.id.progress, "setProgressBackgroundTintList",
+                    ColorStateList.valueOf((ink(k.light) and 0xFFFFFF) or 0x2E000000), ColorStateList.valueOf((ink(k.dark) and 0xFFFFFF) or 0x2E000000))
+                cardH += 14f
+            }
+        }
+        if (exam != null) {
+            val live = exam.from <= at
+            val ahead = java.time.temporal.ChronoUnit.DAYS.between(date, exam.date).toInt()
+            val label = if (live) "Exam now · until ${clockText(exam.end)}"
+                else "Exam · ${if (ahead == 0) "today" else dayText(ahead, exam.date.dayOfWeek.value % 7, date)} ${clockText(exam.start)}"
+            val mins = ceil(java.time.Duration.between(at, if (live) exam.until else exam.from).seconds / 60.0).toInt()
+            val left = if (live) "${durationText(mins)} left" else "in ${durationText(mins)}"
+            val name = examCourse?.name ?: exam.code
+            val code = listOf(exam.code, "Exam", exam.note.ifEmpty { if (exam.occ > 0) "Occ ${exam.occ}" else "" }).filter { it.isNotEmpty() }.joinToString(" · ")
+            val through = if (live) java.time.Duration.between(exam.from, at).seconds / 60f / (exam.end - exam.start) else null
+            card(label, left, name, exam.shortRoom, code, ink, through)
+            rv.setContentDescription(R.id.card, "$label, $left. $name, room ${MayaImport.roomName(exam.room)}. $code.")
+        } else if (offToday) {
             val words = offWords(holiday, week)
-            val next = st?.let { "next class ${dayText(it.daysAhead, it.session.day, date)} ${clockText(it.session.start)}" }
+            // After revision and exam weeks come the next semester's classes, which the app doesn't have yet.
+            val termEnd = AcademicCalendar.week(date)?.kind.let { it == AcademicCalendar.Kind.REVISION || it == AcademicCalendar.Kind.EXAMS }
+            val next = st?.takeUnless { termEnd }?.let { "next class ${dayText(it.daysAhead, it.session.day, date)} ${clockText(it.session.start)}" }
             val sub = (words.sub + listOfNotNull(next)).joinToString(" · ")
             cardH += rv.picture(context, R.id.label, k, words.label.uppercase(), f.bold, 11f, cardInner, spacing = 0.12f) { it.accentText }.dp(context)
             cardH += 10f + rv.picture(context, R.id.name, k, words.title, f.sign, 26f, cardInner) { it.text }.dp(context)
@@ -197,21 +240,8 @@ object WidgetRenderer {
                 Phase.NEXT_LATER -> "Next · ${dayText(st.daysAhead, s.day, date)} ${clockText(s.start)}"
             }
             val left = if (st.phase == Phase.IN_CLASS) "${durationText(st.minutesAway)} left" else "in ${durationText(st.minutesAway)}"
-            val leftPic = rv.picture(context, R.id.countdown, k, left.uppercase(), f.bold, 11f, cardInner * 0.5f, spacing = 0.12f, of = ink)
-            cardH += rv.picture(context, R.id.label, k, label.uppercase(), f.bold, 11f, cardInner - leftPic.wide(context) - 10f, spacing = 0.12f, of = ink).dp(context)
-            val room = rv.picture(context, R.id.room, k, s.room, f.sign, 34f, cardInner * 0.45f, of = ink)
-            val name = rv.picture(context, R.id.name, k, s.course.name, f.semi, 17f, cardInner - room.wide(context) - 10f, lines = nameLines, of = ink)
-            cardH += 10f + maxOf(name.dp(context), room.dp(context))
             val code = "${s.course.code} · ${s.type} · Occ ${s.course.occ}"
-            cardH += 8f + rv.picture(context, R.id.code, k, code, f.mono, 11f, cardInner, of = if (tutorial) { p -> p.muted } else ink).dp(context)
-            if (st.phase == Phase.IN_CLASS) {
-                rv.setViewVisibility(R.id.progress, View.VISIBLE)
-                rv.setProgressBar(R.id.progress, 1000, (st.progress * 1000).toInt(), false)
-                rv.setColorStateList(R.id.progress, "setProgressTintList", ColorStateList.valueOf(ink(k.light)), ColorStateList.valueOf(ink(k.dark)))
-                rv.setColorStateList(R.id.progress, "setProgressBackgroundTintList",
-                    ColorStateList.valueOf((ink(k.light) and 0xFFFFFF) or 0x2E000000), ColorStateList.valueOf((ink(k.dark) and 0xFFFFFF) or 0x2E000000))
-                cardH += 14f
-            }
+            card(label, left, s.course.name, s.room, code, if (tutorial) { p -> p.muted } else ink, st.progress.takeIf { st.phase == Phase.IN_CLASS })
             rv.setContentDescription(R.id.card, "$label, $left. ${s.course.name}, ${s.type}, ${if (s.room == "Online") "online" else "room ${s.room}"}. ${s.course.code} occurrence ${s.course.occ}.")
         }
 
@@ -284,34 +314,55 @@ object WidgetRenderer {
             val day = monday.plusDays(d - 1L)
             val off = dayOff(day)
             if (!examWeek(day)) for (session in timetable.day(d)) {
-                rv.addView(col, block(context, pkg, k, f, session, hour, colW, past = off || isToday && now.min >= session.end, highlight = session == s))
+                val c = session.course
+                rv.addView(col, block(context, pkg, k, f, session.start, session.end, c.color, session.isTutorial, c.code, session.room,
+                    "${DAY_NAMES[session.day]} ${clockText(session.start)}, ${c.code}, ${session.room}", hour, colW,
+                    past = off || isToday && now.min >= session.end, highlight = session == s))
+            }
+            // The day's exams, as on Week, within the grid's hours.
+            for (e in exams.filter { it.date == day }) {
+                val c = timetable.courses.firstOrNull { it.code == e.code }
+                val from = maxOf(e.start, DAY_START)
+                val to = minOf(e.end, DAY_END)
+                if (to - from < 15) continue
+                rv.addView(col, block(context, pkg, k, f, from, to, c?.color, false, e.code, e.shortRoom,
+                    "Exam, ${DAY_NAMES[d]} ${clockText(e.start)}, ${e.code}, ${MayaImport.roomName(e.room)}", hour, colW,
+                    past = e.until <= at, highlight = e == exam))
             }
         }
         return rv
     }
 
-    private fun block(c: Context, pkg: String, k: Colors, f: Faces, s: Session, hour: Float, width: Float, past: Boolean, highlight: Boolean): RemoteViews {
-        val height = (s.end - s.start) / 60f * hour - 1.5f
-        val color = s.course.color
+    /**
+     * A class or an exam in the grid, from [start] to [end]: filled with its course's [color] (an exam of a course
+     * not in the timetable, null: the accent), or for a [tutorial] outlined in it; its [code] and [room].
+     */
+    private fun block(
+        c: Context, pkg: String, k: Colors, f: Faces, start: Int, end: Int, color: Int?, tutorial: Boolean, code: String, room: String,
+        description: String, hour: Float, width: Float, past: Boolean, highlight: Boolean,
+    ): RemoteViews {
+        val height = (end - start) / 60f * hour - 1.5f
+        val fill: (Palette) -> Int = { p -> color ?: p.accent }
         val ink: (Palette) -> Int = when {
-            past -> { p -> p.pastText(if (s.isTutorial) p.pastTint(color) else p.pastFill(color)) }
-            s.isTutorial -> { p -> p.text }
+            past -> { p -> p.pastText(if (tutorial) p.pastTint(fill(p)) else p.pastFill(fill(p))) }
+            tutorial -> { p -> p.text }
+            color == null -> { p -> p.accentInk }
             else -> { p -> p.ink }
         }
         return RemoteViews(pkg, R.layout.grid_block).apply {
-            setViewLayoutMargin(R.id.blk, RemoteViews.MARGIN_TOP, (s.start - DAY_START) / 60f * hour + 0.75f, COMPLEX_UNIT_DIP)
+            setViewLayoutMargin(R.id.blk, RemoteViews.MARGIN_TOP, (start - DAY_START) / 60f * hour + 0.75f, COMPLEX_UNIT_DIP)
             setViewLayoutHeight(R.id.blk, height, COMPLEX_UNIT_DIP)
-            setImageViewResource(R.id.b_bg, if (s.isTutorial) R.drawable.blk_tut else R.drawable.blk_lec)
-            setInt(R.id.b_bg, "setColorFilter", color)
+            setImageViewResource(R.id.b_bg, if (tutorial) R.drawable.blk_tut else R.drawable.blk_lec)
+            if (color != null) setInt(R.id.b_bg, "setColorFilter", color) else tint(R.id.b_bg, k) { it.accent }
             if (past) setInt(R.id.b_bg, "setImageAlpha", 100)
             // Short blocks show only the room, which is what you need when walking to class.
-            if (height >= 28f) picture(c, R.id.b_code, k, s.course.code, f.monoBold, 8.5f, width - 7f, of = ink) else setViewVisibility(R.id.b_code, View.GONE)
-            if (height >= 13f) picture(c, R.id.b_room, k, s.room, f.sign, 12f, width - 7f, of = ink) else setViewVisibility(R.id.b_room, View.GONE)
+            if (height >= 28f) picture(c, R.id.b_code, k, code, f.monoBold, 8.5f, width - 7f, of = ink) else setViewVisibility(R.id.b_code, View.GONE)
+            if (height >= 13f) picture(c, R.id.b_room, k, room, f.sign, 12f, width - 7f, of = ink) else setViewVisibility(R.id.b_room, View.GONE)
             if (highlight) {
                 setViewVisibility(R.id.b_ring, View.VISIBLE)
                 tint(R.id.b_ring, k) { it.accent }
             }
-            setContentDescription(R.id.blk, "${DAY_NAMES[s.day]} ${clockText(s.start)}, ${s.course.code}, ${s.room}")
+            setContentDescription(R.id.blk, description)
         }
     }
 
@@ -319,8 +370,11 @@ object WidgetRenderer {
     private fun dayText(ahead: Int, dow: Int, date: LocalDate): String = when {
         ahead == 1 -> "tomorrow"
         ahead < 7 -> DAY_NAMES[dow]
-        else -> date.plusDays(ahead.toLong()).let { "${DAY_SHORT[dow]} ${it.dayOfMonth} ${it.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)}" }
+        else -> shortDate(date.plusDays(ahead.toLong()))
     }
+
+    /** "Tue 2 Mar". */
+    internal fun shortDate(d: LocalDate) = "${DAY_SHORT[d.dayOfWeek.value % 7]} ${d.dayOfMonth} ${d.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)}"
 
     private fun todayText(st: Status, now: Now): String = when {
         !st.isWeekday -> "No classes today"
