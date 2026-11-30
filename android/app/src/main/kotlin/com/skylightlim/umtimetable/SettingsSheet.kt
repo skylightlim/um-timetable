@@ -222,6 +222,9 @@ object SettingsSheet {
         return rows + row(ui, "Mark another account", end = button(ui, "Add") { OtherAccounts.add(context) })
     }
 
+    /** The classes and exams are being written to the calendar, or taken out. */
+    private val calendarBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+
     /**
      * Google Calendar: the classes to the semester's last week of teaching and the exams to come, in the phone's
      * calendar ([CalendarExport]). The first tap asks for the calendar and, with several, which; later ones offer to
@@ -231,12 +234,21 @@ object SettingsSheet {
         val ui = h.ui
         val added = CalendarExport.added(context)
         fun done(text: String) {
-            android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(context.applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
             h.redraw()
         }
-        fun put(cal: CalendarExport.Calendar) {
-            val (classes, exams) = runCatching { CalendarExport.put(context, cal) }.getOrElse { return done("Couldn't add them: ${it.message}") }
-            done("Added $classes classes and $exams ${if (exams == 1) "exam" else "exams"} to ${cal.name.ifBlank { cal.account }}.")
+        // Off the main thread (a second or two of writing), one at a time; what it says, back on it.
+        fun work(failed: String, what: () -> String) {
+            if (!calendarBusy.compareAndSet(false, true)) return
+            kotlin.concurrent.thread {
+                val text = runCatching(what).getOrElse { "$failed: ${it.message}" }
+                calendarBusy.set(false)
+                android.os.Handler(android.os.Looper.getMainLooper()).post { done(text) }
+            }
+        }
+        fun put(cal: CalendarExport.Calendar) = work("Couldn't add them") {
+            val (classes, exams) = CalendarExport.put(context.applicationContext, cal)
+            "Added $classes classes and $exams ${if (exams == 1) "exam" else "exams"} to ${cal.name.ifBlank { cal.account }}."
         }
         fun choose() {
             val cals = CalendarExport.calendars(context)
@@ -254,7 +266,7 @@ object SettingsSheet {
                 android.app.AlertDialog.Builder(context).setTitle("Your classes and exams are in your calendar")
                     .setMessage("Update them after a new timetable or exams, or take them out.")
                     .setPositiveButton("Update") { _, _ -> CalendarExport.lastCalendar(context)?.let(::put) ?: choose() }
-                    .setNeutralButton("Remove") { _, _ -> done("Took out ${CalendarExport.remove(context)} events.") }
+                    .setNeutralButton("Remove") { _, _ -> work("Couldn't take them out") { "Took out ${CalendarExport.remove(context.applicationContext)} events." } }
                     .setNegativeButton("Cancel", null).show()
             }
         }

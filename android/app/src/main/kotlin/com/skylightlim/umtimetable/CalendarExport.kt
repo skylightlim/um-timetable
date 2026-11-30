@@ -11,7 +11,8 @@ import java.time.ZoneId
  * The timetable and the exams in the phone's calendar (Google Calendar), one tap from Settings: each class on each
  * of its days from today to the semester's last week of teaching (no class on a public holiday or in a week of UM's
  * calendar without classes, [dayOff]), and each exam to come. The app keeps the events' ids, so Update replaces
- * them (after a new timetable, say) and Remove takes them out, never anyone else's.
+ * them (after a new timetable, say) and Remove takes them out, never anyone else's ([mark]). [put] and [remove]
+ * take a second or two: call them off the main thread.
  */
 object CalendarExport {
     private const val IDS = "calendarEvents"
@@ -49,15 +50,23 @@ object CalendarExport {
     /** The calendar the events went in last time, if it's still there. */
     fun lastCalendar(c: Context): Calendar? = uiPrefs(c).getLong(CALENDAR, -1).let { id -> calendars(c).firstOrNull { it.id == id } }
 
-    /** The app's events taken out of the calendar: how many there were. */
+    /** The last line of each event's notes, which says whose it is. */
+    private fun mark(c: Context) = "Added by ${c.getString(R.string.app_name)}"
+
+    /**
+     * The app's events taken out of the calendar: how many. An id alone isn't enough: a phone whose calendars were
+     * cleared and synced anew numbers its events afresh, so only one that says it's the app's goes. Throws if the
+     * calendar refuses, the ids then kept for the next try.
+     */
     fun remove(c: Context): Int {
-        val ids = ids(c)
-        if (ids.isNotEmpty()) {
-            val ops = ArrayList(ids.map { ContentProviderOperation.newDelete(CalendarContract.Events.CONTENT_URI.buildUpon().appendPath(it.toString()).build()).build() })
-            runCatching { c.contentResolver.applyBatch(CalendarContract.AUTHORITY, ops) }
-        }
+        val ops = ArrayList(ids(c).map {
+            ContentProviderOperation.newDelete(CalendarContract.Events.CONTENT_URI)
+                .withSelection("${CalendarContract.Events._ID} = ? AND ${CalendarContract.Events.DESCRIPTION} LIKE ?", arrayOf(it.toString(), "%${mark(c)}%"))
+                .build()
+        })
+        val gone = if (ops.isEmpty()) 0 else c.contentResolver.applyBatch(CalendarContract.AUTHORITY, ops).sumOf { it.count ?: 0 }
         uiPrefs(c).edit().putString(IDS, "[]").apply()
-        return ids.size
+        return gone
     }
 
     /** One event to add: when, what and where. */
@@ -91,14 +100,13 @@ object CalendarExport {
         val tt = Timetable.load(c)
         val events = events(tt, Exams.all(c), LocalDate.now())
         val zone = ZoneId.systemDefault()
-        val app = c.getString(R.string.app_name)
         val ops = ArrayList(events.map { e ->
             fun at(min: Int) = e.date.atStartOfDay(zone).plusMinutes(min.toLong()).toInstant().toEpochMilli()
             ContentProviderOperation.newInsert(CalendarContract.Events.CONTENT_URI)
                 .withValue(CalendarContract.Events.CALENDAR_ID, calendar.id)
                 .withValue(CalendarContract.Events.TITLE, e.title)
                 .withValue(CalendarContract.Events.EVENT_LOCATION, e.place)
-                .withValue(CalendarContract.Events.DESCRIPTION, "${e.note}\nAdded by $app")
+                .withValue(CalendarContract.Events.DESCRIPTION, "${e.note}\n${mark(c)}")
                 .withValue(CalendarContract.Events.DTSTART, at(e.start))
                 .withValue(CalendarContract.Events.DTEND, at(e.end))
                 .withValue(CalendarContract.Events.EVENT_TIMEZONE, zone.id)

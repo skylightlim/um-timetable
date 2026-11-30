@@ -21,6 +21,7 @@ import kotlin.concurrent.thread
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es automark picture --es file qr.png
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es signin check
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es sync full
+ *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es calendar try
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es haptic tick|back|cross|uncross
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es fake signin
  *   adb shell am broadcast -n com.skylightlim.umtimetable/.DebugSpectrumReceiver --es mayaSite http://localhost:8765/
@@ -129,6 +130,16 @@ class DebugSpectrumReceiver : BroadcastReceiver() {
         // --es feedback files: Send feedback's attachments written (cache/feedback), not sent: logged as "feedback:".
         if (intent.getStringExtra("feedback") == "files") {
             Feedback.prepare(c).forEach { f -> Log.i("UMTimetable", "feedback: ${f.name} ${f.length()} bytes, ${f.readLines().size} lines") }
+            return
+        }
+        // --es calendar try: CalendarExport in a hidden calendar of its own on the phone (local, never synced), deleted
+        // after: logged as "calendar try". Needs the calendar permission (pm grant).
+        if (intent.getStringExtra("calendar") == "try") {
+            val pending = goAsync()
+            thread {
+                runCatching { tryCalendar(c) }.onFailure { Log.i("UMTimetable", "calendar try: $it") }
+                pending.finish()
+            }
             return
         }
         // --es signin check: the evening's sign-in check now, as its alarm runs it (logged as "sign-in check: …" in
@@ -268,6 +279,42 @@ class DebugSpectrumReceiver : BroadcastReceiver() {
             } finally {
                 pending.finish()
             }
+        }
+    }
+
+    /** See --es calendar try: added, updated, one event made someone else's (left alone), removed, the calendar deleted. */
+    private fun tryCalendar(c: Context) {
+        val prefs = uiPrefs(c)
+        check(CalendarExport.added(c) == 0) { "the app has events in a real calendar; not touched" }
+        val lastCalendar = if (prefs.contains("calendarId")) prefs.getLong("calendarId", -1) else null
+        val type = android.provider.CalendarContract.ACCOUNT_TYPE_LOCAL
+        fun mine(uri: android.net.Uri) = uri.buildUpon()
+            .appendQueryParameter(android.provider.CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+            .appendQueryParameter(android.provider.CalendarContract.Calendars.ACCOUNT_NAME, "debug-try")
+            .appendQueryParameter(android.provider.CalendarContract.Calendars.ACCOUNT_TYPE, type).build()
+        val calendars = mine(android.provider.CalendarContract.Calendars.CONTENT_URI)
+        val events = android.provider.CalendarContract.Events.CONTENT_URI
+        val id = c.contentResolver.insert(calendars, android.content.ContentValues().apply {
+            put("account_name", "debug-try"); put("account_type", type); put("name", "debug-try"); put("calendar_displayName", "debug-try")
+            put("calendar_color", 0xFF888888.toInt()); put("calendar_access_level", 700); put("ownerAccount", "debug-try"); put("visible", 0); put("sync_events", 0)
+        })!!.lastPathSegment!!.toLong()
+        fun rows() = c.contentResolver.query(events, arrayOf("_id", "dtstart"), "calendar_id = ? AND deleted = 0", arrayOf("$id"), "dtstart")!!.use { q ->
+            buildList { while (q.moveToNext()) add(q.getLong(0) to java.time.Instant.ofEpochMilli(q.getLong(1)).atZone(java.time.ZoneId.systemDefault()).toLocalDate()) }
+        }
+        try {
+            val cal = CalendarExport.Calendar(id, "debug-try", "debug-try", google = false, primary = false)
+            val t0 = System.currentTimeMillis()
+            val put = CalendarExport.put(c, cal)
+            val first = rows()
+            Log.i("UMTimetable", "calendar try: put $put in ${System.currentTimeMillis() - t0} ms, ${first.size} rows, ${first.first().second} to ${first.last().second}, ${first.count { dayOff(it.second) }} on days off (exams)")
+            val again = CalendarExport.put(c, cal)
+            Log.i("UMTimetable", "calendar try: updated $again, ${rows().size} rows")
+            c.contentResolver.update(android.content.ContentUris.withAppendedId(events, rows().first().first), android.content.ContentValues().apply { put("description", "someone else's") }, null, null)
+            Log.i("UMTimetable", "calendar try: removed ${CalendarExport.remove(c)}, ${rows().size} left (1 someone else's), ids kept ${CalendarExport.added(c)}")
+        } finally {
+            c.contentResolver.delete(mine(android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Calendars.CONTENT_URI, id)), null, null)
+            Log.i("UMTimetable", "calendar try: calendar deleted, ${rows().size} rows")
+            prefs.edit().putString("calendarEvents", "[]").apply { if (lastCalendar == null) remove("calendarId") else putLong("calendarId", lastCalendar) }.apply()
         }
     }
 }
