@@ -67,8 +67,8 @@ object Exams {
 
     fun on(c: Context, day: LocalDate): List<Exam> = all(c).filter { it.date == day }
 
-    /** The exams from [monday] to that Friday. */
-    fun inWeek(c: Context, monday: LocalDate): List<Exam> = all(c).filter { it.date >= monday && it.date < monday.plusDays(5) }
+    /** The exams from [monday] to that Sunday (UM sets some on a Saturday; Week shows those in an exam week). */
+    fun inWeek(c: Context, monday: LocalDate): List<Exam> = all(c).filter { it.date >= monday && it.date < monday.plusDays(7) }
 
     /** The exam in progress at [at], or else the next one; null once they're all over. [exams] in order, as [all] gives them. */
     fun next(exams: List<Exam>, at: LocalDateTime): Exam? = exams.firstOrNull { it.until > at }

@@ -119,6 +119,11 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
     private val stripDays = mutableListOf<Triple<View, TextView, TextView>>()
     /** Each day chip's dots, one a class in that day's order (Day's strip; none on Week's). */
     private val stripDots = mutableListOf<List<View>>()
+    /** The strip's days, as days on from Monday ([weekDays]): Monday to Friday, or on Week an exam week's days with exams. */
+    private var stripCols: List<Int> = (0..4).toList()
+
+    /** The days Week's grid shows for the week shown ([weekDays]). */
+    private fun weekCols() = dateOf(1).let { monday -> weekDays(monday, Exams.inWeek(this, monday), Plans.inWeek(this, monday)) }
     /** Whether the strip shows Week's days (true) or Day's (false); null while it's hidden (the other tabs). */
     private var stripWeek: Boolean? = null
     /** Day's Week chip, after Friday (Week's strip has none: its label is in the title). */
@@ -538,8 +543,11 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
         // names of its own); the Week chip's label is in the title. On Day, the days and the Week chip.
         val onWeek = view == "week"
         // Between the two, each day glides from where it was (still gliding, where it's drawn) to its new place.
-        val from = if (stripWeek != null && stripWeek != onWeek && stripDays.size == 5) stripDays.map { (chip, _, _) -> (chip.left + chip.translationX).toInt() to chip.width } else null
+        // On Week, the days its grid shows; on Day, Monday to Friday.
+        val cols = if (onWeek) weekCols() else (0..4).toList()
+        val from = if (stripWeek != null && stripWeek != onWeek && stripDays.size == 5 && cols.size == 5) stripDays.map { (chip, _, _) -> (chip.left + chip.translationX).toInt() to chip.width } else null
         stripWeek = onWeek
+        stripCols = cols
         strip.removeAllViews()
         stripTrack.removeAllViews()
         stripDays.clear()
@@ -558,7 +566,7 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
         val gap = ui.dp(if (onWeek) WeekGrid.GAP else 6f)
         strip.setPaddingRelative(inset, 0, 0, 0)
         stripTrack.setPaddingRelative(inset, 0, 0, 0)
-        for (i in 0..(if (onWeek) 4 else 5)) {
+        for (i in 0..(if (onWeek) cols.size - 1 else 5)) {
             stripTrack.addView(View(this).apply { background = ui.shape(p.surface, 12f) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, if (i == 5) 1.15f else 1f).apply { if (i > 0) marginStart = gap })
         }
         // Every chip is as tall as the tallest (match parent in the strip), so the pill covers the Week chip too.
@@ -573,9 +581,11 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
                 addView(part, lp.apply { if (k > 0) topMargin = ui.dp(if (k == 1) 2 else 5) })
             }
         }
-        for (d in 1..5) {
-            val selected = index == d - 1
-            val days = daysTo(d)
+        for ((k, offset) in cols.withIndex()) {
+            // The day of the week as the timetable has it (1 Monday … 5 Friday, 6 Saturday, 0 Sunday).
+            val d = (offset + 1) % 7
+            val selected = index == k
+            val days = daysTo(1) + offset
             val today = days == 0
             val name = ui.text(DAY_SHORT[d], 10.5f, fg(today, selected), ui.f.bodyBold, caps = true, spacing = 0.1f)
             val date = ui.text(dateIn(days).get(Calendar.DAY_OF_MONTH).toString(), 22f, fg(today, selected), ui.f.sign)
@@ -609,10 +619,11 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
                 else for (c in colours) addView(View(context).apply { background = ui.shape(c, 99f) }, LinearLayout.LayoutParams(ui.dp(6), ui.dp(6)))
             }
             val dayChip = chip(dayWords(d, days), name, date, dots).apply {
-                setOnClickListener { pickedDay = true; goDay(d) }
+                // Day has Monday to Friday: a Saturday's exam is on Week only.
+                if (d in 1..5) setOnClickListener { pickedDay = true; goDay(d) }
                 if (onWeek) weekTileText().let { w -> setPadding(paddingLeft, w.top, paddingRight, w.bottom) }
             }
-            strip.addView(dayChip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { if (d > 1) marginStart = gap })
+            strip.addView(dayChip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { if (k > 0) marginStart = gap })
             stripDays += Triple(dayChip, name, date)
             stripDots += (0 until dots.childCount).map(dots::getChildAt)
         }
@@ -1111,12 +1122,13 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
     /** The strip for the week shown now, in place: each date rolls over from the side the week came from (the week's label is in the title). */
     private fun shiftStrip(dir: Int) {
         val p = ui.p
-        if (stripDays.size != 5) return renderTop(now())
+        // Another set of days (into or out of an exam week): the strip again, its chips over the new grid's columns.
+        if (stripDays.size != 5 || weekCols() != stripCols) return renderTop(now())
         val dx = dir * ui.dp(12f).toFloat()
         for ((k, views) in stripDays.withIndex()) {
             val (chip, name, date) = views
-            val d = k + 1
-            val days = daysTo(d)
+            val d = (stripCols[k] + 1) % 7
+            val days = daysTo(1) + stripCols[k]
             val colour = if (days == 0) p.accentText else p.text // none is chosen on Week; today's in the accent
             name.setTextColor(colour)
             date.setTextColor(colour)

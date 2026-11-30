@@ -71,6 +71,18 @@ fun weekOff(date: LocalDate): String? = when (AcademicCalendar.week(date)?.kind)
 /** [date] is in one of UM's exam weeks: Week shows only the exams then, without the classes or the calendar's card. */
 fun examWeek(date: LocalDate): Boolean = AcademicCalendar.week(date)?.kind == AcademicCalendar.Kind.EXAMS
 
+/**
+ * The days Week shows for the week of [monday], as days on from Monday (0 Monday … 6 Sunday): Monday to Friday; in
+ * an exam week only the days with one of the user's [exams] or [plans] (a Saturday's exam too: a student's exams
+ * take about four days, and the rest would be empty columns), or Monday to Friday when there's none.
+ */
+fun weekDays(monday: LocalDate, exams: List<Exam>, plans: List<Plan>): List<Int> {
+    if (!examWeek(monday)) return (0..4).toList()
+    val days = (exams.map { it.date } + plans.map { it.date })
+        .map { java.time.temporal.ChronoUnit.DAYS.between(monday, it).toInt() }.filter { it in 0..6 }.distinct().sorted()
+    return days.ifEmpty { (0..4).toList() }
+}
+
 /** [date] has no classes: a public holiday in Kuala Lumpur, or in a week of UM's calendar without them ([weekOff]). */
 fun dayOff(date: LocalDate): Boolean = Holidays.on(date) != null || weekOff(date) != null
 
@@ -763,7 +775,7 @@ object WeekScreen {
     }
 }
 
-/** The Mon–Fri grid, drawn in one view: hour lines, today's column, class blocks and the now line. */
+/** The Mon–Fri grid (an exam week's days with exams, [weekDays]), drawn in one view: hour lines, today's column, class blocks and the now line. */
 @SuppressLint("ViewConstructor")
 class WeekGrid(
     private val ui: Ui,
@@ -792,15 +804,22 @@ class WeekGrid(
     private val blocks = mutableListOf<Pair<RectF, Session>>()
     private val planBlocks = mutableListOf<Pair<RectF, Plan>>()
     private val examBlocks = mutableListOf<RectF>()
-    /** Each column's date, Monday first. */
-    private val dates = (0..4).map { LocalDate.now().plusDays((monday + it).toLong()) }
-    /** Today's column, when the week shown (its Monday [monday] days from today) is this week. */
-    private val today = now.dow.takeIf { it in 1..5 && monday + it - 1 == 0 }
+    /** The days shown ([weekDays]), as days on from Monday: Monday to Friday, or an exam week's days with exams. */
+    private val shown = weekDays(LocalDate.now().plusDays(monday.toLong()), exams, plans)
+    private val n = shown.size
+    /** Each column's date, Monday's first. */
+    private val dates = shown.map { LocalDate.now().plusDays((monday + it).toLong()) }
+    /** Today's column (1…), when the week shown (its Monday [monday] days from today) is this week and shows it. */
+    private val today = shown.indexOf(-monday).takeIf { it >= 0 }?.plus(1)
+    /** Column [c]'s (1…) day of the week, as the timetable has it (0 Sunday … 6 Saturday): Monday to Friday is 1 to 5. */
+    private fun weekday(c: Int) = (shown[c - 1] + 1) % 7
+    /** [date]'s column (1…), or 0 when it isn't shown. */
+    private fun colOf(date: LocalDate) = dates.indexOf(date) + 1
     /** Each day's public holiday in Kuala Lumpur, Monday first; and whether the week is one of UM's without classes. */
     private val holidays = dates.map { Holidays.on(it) }
     private val weekOff = weekOff(LocalDate.now().plusDays(monday.toLong())) != null
     /** One of UM's exam weeks: only the exams (and plans) are drawn, no classes. */
-    private val examWeek = examWeek(dates[0])
+    private val examWeek = examWeek(LocalDate.now().plusDays(monday.toLong()))
 
     // The grid's boxes are as tall as their hours and a fifth of the width, so its text follows the system
     // font size only up to 1.15×: past that, names broke into syllables ("Pro- / gram- / ming"). A class's
@@ -808,6 +827,7 @@ class WeekGrid(
     private fun sp(v: Float) = v * resources.displayMetrics.density * minOf(resources.configuration.fontScale, 1.15f)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = ui.dp(1.5f).toFloat() }
+    private val hiddenDash = android.graphics.DashPathEffect(floatArrayOf(ui.dp(4f).toFloat(), ui.dp(3f).toFloat()), 0f)
     private val axisPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = ui.f.mono; textSize = sp(10f); color = p.faint; textAlign = Paint.Align.RIGHT }
     private val codePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = ui.f.monoBold; textSize = sp(9f) }
     private val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = ui.f.bodySemi; textSize = sp(10f) }
@@ -845,7 +865,7 @@ class WeekGrid(
         blocks.clear()
         planBlocks.clear()
         examBlocks.clear()
-        val colW = (width - axis - gapX * 5) / 5
+        val colW = (width - axis - gapX * n) / n
         val top = padY
         val bottom = top + hour * hours
         // Now: on a weekday between 08:00 and the end of the day.
@@ -857,7 +877,7 @@ class WeekGrid(
             // Midnight at the bottom is 00.
             canvas.drawText(HOUR_LABELS[h % 24], axis - ui.dp(3f), y + axisPaint.textSize * 0.35f, axisPaint)
         }
-        for (d in 1..5) {
+        for (d in 1..n) {
             val left = axis + gapX + (d - 1) * (colW + gapX)
             val isToday = d == today
             val holiday = holidays[d - 1]
@@ -879,12 +899,20 @@ class WeekGrid(
             for (plan in plans.filter { it.date == dates[d - 1] && it.id != picking?.id }) drawPlan(canvas, plan, RectF(left + ui.dp(1f), top + (plan.start - startMin) / 60f * hour + 1, left + colW - ui.dp(1f), top + (plan.end - startMin) / 60f * hour - 1))
             // Faded: today's classes that are over, and those on a holiday or in a week without classes.
             val cancelled = holiday != null || weekOff
-            if (!examWeek) for (s in tt.day(d)) drawBlock(canvas, s, RectF(left + ui.dp(1f), top + (s.start - startMin) / 60f * hour + 1, left + colW - ui.dp(1f), top + (s.end - startMin) / 60f * hour - 1), cancelled || (isToday && now.min >= s.end))
+            if (!examWeek) for (s in tt.day(weekday(d))) drawBlock(canvas, s, RectF(left + ui.dp(1f), top + (s.start - startMin) / 60f * hour + 1, left + colW - ui.dp(1f), top + (s.end - startMin) / 60f * hour - 1), cancelled || (isToday && now.min >= s.end))
             // Exams over the classes, within the grid's hours.
             for (e in exams.filter { it.date == dates[d - 1] }) drawExam(canvas, e, RectF(left + ui.dp(1f), maxOf(top, top + (e.start - startMin) / 60f * hour + 1), left + colW - ui.dp(1f), minOf(bottom, top + (e.end - startMin) / 60f * hour - 1)))
             // The holiday's name goes over its (faded) classes, so it can always be read.
             if (holiday != null) drawHolidayName(canvas, holiday, RectF(left, top, left + colW, bottom))
         }
+        // Between two days with days hidden between them (an exam week's empty days), a dashed line in the gap says so.
+        stroke.color = p.accent
+        stroke.pathEffect = hiddenDash
+        for (c in 1 until n) if (shown[c] - shown[c - 1] > 1) {
+            val x = axis + gapX + c * (colW + gapX) - gapX / 2
+            canvas.drawLine(x, top, x, bottom, stroke)
+        }
+        stroke.pathEffect = null
         if (nowY == null || today == null) return drawBox(canvas)
         // Today's line goes over the classes (a class in progress is when it matters most), in the app's
         // yellow, on a halo in the card's colour so it reads on any course colour.
@@ -1145,7 +1173,7 @@ class WeekGrid(
     /** The box follows the finger; or, after "change the time" on the card, it waits to be dragged ([waiting]). */
     private var dragging = false
     private var waiting = false
-    /** Where the box is: a day (1–5) and a start; whether that's free, and where the plan would end there. */
+    /** Where the box is: a day column (1…) and a start; whether that's free, and where the plan would end there. */
     private var pickDay = 0
     private var pickStart = -1
     private var pickEnd = 0
@@ -1166,7 +1194,7 @@ class WeekGrid(
     private val boxDash = android.graphics.DashPathEffect(floatArrayOf(ui.dp(5f).toFloat(), ui.dp(4f).toFloat()), 0f)
     private val hintPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = ui.f.bodyBold; textSize = sp(10.5f); color = p.accentInk; textAlign = Paint.Align.CENTER }
 
-    private val colW get() = (width - axis - gapX * 5) / 5
+    private val colW get() = (width - axis - gapX * n) / n
     private fun colLeft(d: Int) = axis + gapX + (d - 1) * (colW + gapX)
     private val gridTop get() = padY
     private fun yOf(min: Int) = gridTop + (min - startMin) / 60f * hour
@@ -1177,9 +1205,9 @@ class WeekGrid(
     internal fun tourClassSession(): Session? = blocks.firstOrNull()?.second
     internal fun tourPlan(): RectF? = planBlocks.firstOrNull()?.first
 
-    /** An hour free of classes, exams and plans, from late morning on: its day (1–5) and start. */
+    /** An hour free of classes, exams and plans, from late morning on: its day column (1…) and start. */
     private fun freeHour(): Pair<Int, Int>? {
-        for (start in listOf(600, 660, 720, 540, 780, 840, 900, 480)) for (d in listOf(3, 2, 4, 1, 5)) {
+        for (start in listOf(600, 660, 720, 540, 780, 840, 900, 480)) for (d in listOf(3, 2, 4, 1, 5).filter { it <= n }) {
             if (start + 60 > startMin + hours * 60) continue
             val end = start + 60
             if (busy(d, null).none { (a, b) -> a < end && b > start }) return d to start
@@ -1195,21 +1223,21 @@ class WeekGrid(
         Plan.new(dates[d - 1], start, start + 60, Plans.palette(Scheme.load(context), p.accent).first())
     }
 
-    /** The day column (1–5) under [x], or null between columns or on the hour axis. */
+    /** The day column (1…) under [x], or null between columns or on the hour axis. */
     private fun columnAt(x: Float): Int? {
         val k = ((x - axis - gapX) / (colW + gapX)).toInt()
-        return (k + 1).takeIf { k in 0..4 && x >= colLeft(k + 1) && x <= colLeft(k + 1) + colW }
+        return (k + 1).takeIf { k in 0 until n && x >= colLeft(k + 1) && x <= colLeft(k + 1) + colW }
     }
 
     /** The half hour under ([x], [y]), kept inside the grid: the nearest day, 08:00 to the last half hour before the end of the day. */
     private fun halfHourAt(x: Float, y: Float): Pair<Int, Int> {
-        val d = (((x - axis - gapX) / (colW + gapX)).toInt() + 1).coerceIn(1, 5)
+        val d = (((x - axis - gapX) / (colW + gapX)).toInt() + 1).coerceIn(1, n)
         val start = (startMin + ((y - gridTop) / hour * 2).toInt().coerceIn(0, hours * 2 - 1) * 30)
         return d to start
     }
 
     /** What's taken on day [d]: its classes, exams and plans (but [except], the plan being moved). */
-    private fun busy(d: Int, except: String?) = (if (examWeek) emptyList() else tt.day(d)).map { it.start to it.end } +
+    private fun busy(d: Int, except: String?) = (if (examWeek) emptyList() else tt.day(weekday(d))).map { it.start to it.end } +
         exams.filter { it.date == dates[d - 1] }.map { it.start to it.end } +
         plans.filter { it.date == dates[d - 1] && it.id != except }.map { it.start to it.end }
 
@@ -1244,7 +1272,7 @@ class WeekGrid(
         }
         startPicking(plan, wait = false)
         val saved = plans.any { it.id == plan.id }
-        val (d, start) = if (saved) plan.date.dayOfWeek.value to plan.start else halfHourAt(x, y)
+        val (d, start) = if (saved) colOf(plan.date).coerceAtLeast(1) to plan.start else halfHourAt(x, y)
         grab = if (saved) heldAt(halfHourAt(x, y).second, plan.start, plan.end) else 0
         moveBox(d, start, feel = false)
         Haptics.threshold(this, true)
@@ -1265,7 +1293,7 @@ class WeekGrid(
     /** After "change the time" on [plan]'s card: the box waits where the plan is, to be dragged to another time. */
     fun startRepick(plan: Plan) {
         startPicking(plan, wait = true)
-        val d = plan.date.dayOfWeek.value.takeIf { plan.date in dates } ?: 1
+        val d = colOf(plan.date).takeIf { it > 0 } ?: 1
         moveBox(d, if (plan.date in dates) plan.start else startMin, feel = false)
         Haptics.tick(this)
     }
@@ -1357,7 +1385,7 @@ class WeekGrid(
     /** Opens [plan] out of its cell [r] (in this view), which becomes screen coordinates for the flight. */
     private fun open(r: RectF, plan: Plan, isNew: Boolean, maxEnd: Int? = null) {
         val at = IntArray(2).also(::getLocationOnScreen)
-        val free = maxEnd ?: room(plan.date.dayOfWeek.value, plan.start, plan.end - plan.start, plan.id).second
+        val free = maxEnd ?: room(colOf(plan.date).coerceAtLeast(1), plan.start, plan.end - plan.start, plan.id).second
         onPlan(RectF(r).apply { offset(at[0].toFloat(), at[1].toFloat()) }, plan, isNew, free, hour)
     }
 
