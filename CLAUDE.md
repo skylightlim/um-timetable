@@ -63,8 +63,9 @@ They often have the app open, or are on a video call shown in picture-in-picture
     Time the **benchmark** build (`assembleBenchmark`: release code plus these tools, then
     `compile -m speed -f`), not debug: a debug build runs the app's code in the interpreter, about 2×
     slower. Run it two or three times. A frame at the phone's 120 Hz is 8.3 ms. On 6 Nov 2026 the
-    benchmark build took: Settings 6.6 ms, Due 4.8, Files 4.7, Day 2.8, Week 0.8, a week swipe 0.9,
-    Courses with every fold open 29.
+    benchmark build took: Settings 6.6 ms, Due 4.8, Files 4.7, Day 2.8, Week 0.8, a week swipe 0.9.
+    Courses with every fold open took 44 built afresh, 6.5 redrawn (1 Dec 2026): its folds are kept
+    while the saved news and marks are the same, so saving the same again must leave the file alone.
   - `DebugSpectrumReceiver`: sync, attendance and TimeEdit checks, fake sign-in, raw Moodle calls (see
     its KDoc). Delete any raw dumps afterwards. `--es account warm [--es slot third]` opens an other account's
     hidden page and logs its states (`debug: account … state`); `--es account forget` is Settings' Remove.

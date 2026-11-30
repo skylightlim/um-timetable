@@ -154,7 +154,11 @@ object SpectrumStore {
     fun write(c: Context, name: String, json: String) {
         // A sync still running when the user signs out mustn't put back what Sign out deleted.
         if (!signedIn(c)) return
-        File(dir(c), "$name.json").writeText(json)
+        val file = File(dir(c), "$name.json")
+        // The same again (a sync that found nothing new) changes nothing: what was parsed from it stays, and with it
+        // Courses' open folds, kept only while they'd show the same objects (SpectrumScreens.Fold).
+        if (file.exists() && file.readText() == json) return
+        file.writeText(json)
         arrays.remove(name)
     }
 

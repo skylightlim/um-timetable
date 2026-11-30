@@ -661,6 +661,17 @@ class DebugRenderReceiver : BroadcastReceiver() {
                 frame.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
                 frame.layout(0, 0, frame.measuredWidth, frame.measuredHeight)
             }
+            // And after a sync that found nothing new: the news and marks saved again as they were (that isn't timed).
+            var sync = 0L
+            repeat(n) {
+                for (name in listOf("news", "grades")) SpectrumStore.read(context, name)?.let { SpectrumStore.write(context, name, it) }
+                val t0 = System.nanoTime()
+                val frame = FrameLayout(c).apply { addView(SpectrumScreens.courses(host)) }
+                frame.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                frame.layout(0, 0, frame.measuredWidth, frame.measuredHeight)
+                sync += System.nanoTime() - t0
+            }
+            Log.i("UMTimetable", "bench courses after a sync with nothing new (open) %.3f ms".format(sync / 1e6 / n))
         }
         val t = System.currentTimeMillis()
         time("x10 hm()") { repeat(10) { SpectrumStore.hm(t) } }
