@@ -162,6 +162,10 @@ To release a new version of the app, once the user asks:
   `WeekGrid` keeps class-name layouts across grids. `Timetable.load`, `SpectrumStore.array` and `AttendanceLog.read` are cached
   already: jank lies elsewhere. `FitText` fits to 98% of the room: at the exact width the last letter
   wrapped.
+- The exam countdown widget swipes through a `StackView` of pages (`RemoteCollectionItems`). Android applies
+  those only inside an `AppWidgetHostView` (elsewhere the stack stays empty), so the debug widget drawing
+  uses one. StackView offers each page only "at most" 90% of its size and spreads the pages behind further
+  apart when a page is smaller, showing their insides: give each page its exact size.
 - Baselines in a row: `baselineAlignedChildIndex` must be set after the children are added (before, it
   throws), and a wrap-content LinearLayout measures its children unaligned, cutting off the lowest
   (Day's cards are a `BaselineRow` for this).

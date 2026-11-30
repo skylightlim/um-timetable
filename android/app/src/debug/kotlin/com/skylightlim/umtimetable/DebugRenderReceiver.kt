@@ -280,7 +280,8 @@ class DebugRenderReceiver : BroadcastReceiver() {
      * widget-WxH.png, -dark with --ez dark true (the phone's dark mode; --es look light|dark|auto instead of the app's
      * choice, which may hold it to one). --ei dow/min pretend it's another time of the week; --es date YYYY-MM-DD
      * (with --ei min) another day, holidays and UM's weeks without classes included. --es kind exam draws the exam
-     * countdown instead (exam-WxH.png); --es exams '<json array, as files/exams.json>' stands in for the saved exams.
+     * countdown instead (exam-WxH.png); --es exams '<json array, as files/exams.json>' stands in for the saved exams;
+     * --ei page N, --ez reapply true and --ez bounds true check its stack of pages (see below).
      */
     private fun widget(context: Context, intent: Intent) {
         val manager = android.appwidget.AppWidgetManager.getInstance(context)
@@ -310,17 +311,42 @@ class DebugRenderReceiver : BroadcastReceiver() {
         for (size in sizes) {
             val w = (size.width * d).toInt()
             val h = (size.height * d).toInt()
-            val frame = FrameLayout(ctx).apply { setBackgroundColor(0xFF5C6F8A.toInt()) }
+            // A widget host, as the home screen's: Android applies a collection (the exam stack's pages) only inside one.
+            val frame = android.appwidget.AppWidgetHostView(ctx).apply { setBackgroundColor(0xFF5C6F8A.toInt()) }
             val look = intent.getStringExtra("look")?.let { l -> Look.entries.firstOrNull { it.name.equals(l, true) } } ?: Look.load(context)
             val views = if (exam) ExamWidgetRenderer.build(context, Timetable.load(context), exams, date.atStartOfDay().plusMinutes(now.min.toLong()), size.width, size.height, look)
                 else WidgetRenderer.build(context, Timetable.load(context), now, size.width, size.height, look, date, exams)
             val view = views.apply(ctx, frame)
             frame.addView(view, FrameLayout.LayoutParams(w, h))
-            frame.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
-            frame.layout(0, 0, w, h)
-            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            frame.draw(Canvas(bitmap))
-            save(context, bitmap, "${if (exam) "exam" else "widget"}-${size.width.toInt()}x${size.height.toInt()}${if (dark) "-dark" else ""}")
+            fun lay() {
+                frame.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+                frame.layout(0, 0, w, h)
+            }
+            lay()
+            // The exam stack: --ei page N shows page N as a swipe would; --ez reapply true then applies the next
+            // minute's views over it, as the home screen does, and logs whether the same page is still shown.
+            view.findViewById<android.widget.StackView>(R.id.x_stack)?.takeIf { it.visibility == View.VISIBLE }?.let { stack ->
+                repeat(intent.getIntExtra("page", 0)) { stack.showNext(); lay() }
+                val before = stack.displayedChild
+                if (intent.getBooleanExtra("reapply", false)) {
+                    ExamWidgetRenderer.build(context, Timetable.load(context), exams, date.atStartOfDay().plusMinutes(now.min.toLong() + 1), size.width, size.height, look).reapply(ctx, view)
+                    lay()
+                }
+                Log.i("UMTimetable", "exam stack: ${stack.count} pages (adapter ${stack.adapter?.javaClass?.simpleName} ${stack.adapter?.count}), showing ${stack.displayedChild} (was $before), children ${stack.childCount}")
+                if (intent.getBooleanExtra("bounds", false)) logBounds(stack, 0)
+            }
+            val name = "${if (exam) "exam" else "widget"}-${size.width.toInt()}x${size.height.toInt()}${if (dark) "-dark" else ""}"
+            fun drawNow() {
+                lay()
+                val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                frame.draw(Canvas(bitmap))
+                save(context, bitmap, name)
+            }
+            // A page swiped to slides in with StackView's animators: drawn once they've run.
+            if (intent.getIntExtra("page", 0) > 0) {
+                val pending = goAsync()
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ drawNow(); pending.finish() }, 1500)
+            } else drawNow()
         }
     }
 
