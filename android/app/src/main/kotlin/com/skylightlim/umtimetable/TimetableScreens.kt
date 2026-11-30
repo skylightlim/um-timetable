@@ -60,11 +60,12 @@ fun Host.daysTo(day: Int): Int = daysFromToday(timetable, now(), day) + 7 * week
 /** The date of [day] (1 Monday … 5 Friday) in the week shown. */
 fun Host.dateOf(day: Int): LocalDate = LocalDate.now().plusDays(daysTo(day).toLong())
 
-/** A week of UM's calendar with no classes: "Mid-semester break", "Revision week", "Exams"; null for a teaching week. */
+/** A week of UM's calendar with no classes: "Mid-semester break", "Revision week", "Exams", "Semester break"; null for a teaching week. */
 fun weekOff(date: LocalDate): String? = when (AcademicCalendar.week(date)?.kind) {
     AcademicCalendar.Kind.BREAK -> "Mid-semester break"
     AcademicCalendar.Kind.REVISION -> "Revision week"
     AcademicCalendar.Kind.EXAMS -> "Exams"
+    AcademicCalendar.Kind.BETWEEN -> "Semester break"
     else -> null
 }
 
@@ -284,8 +285,11 @@ fun examGlance(exams: List<Exam>): String =
     if (exams.isEmpty()) "No exam" else "${exams.size} ${if (exams.size == 1) "exam" else "exams"} · ${clockText(exams.minOf { it.start })}–${clockText(exams.maxOf { it.end })}"
 
 object DayScreen {
-    /** [day]'s page; [sample] instead of the saved plans (a still drawing's made-up ones). */
-    fun build(h: Host, day: Int, sample: List<Plan>? = null): View {
+    /**
+     * [day]'s page; [sample] instead of the saved plans (a still drawing's made-up ones); [newSemester] instead of
+     * whether the timetable is last semester's ([Timetable.stale], a still drawing's).
+     */
+    fun build(h: Host, day: Int, sample: List<Plan>? = null, newSemester: Boolean? = null): View {
         val ui = h.ui
         val p = ui.p
         val now = h.now()
@@ -299,6 +303,7 @@ object DayScreen {
         val off = holiday != null || week != null
         // The day's name and date are in the top bar.
         val page = ui.column().apply { setPadding(0, ui.dp(2), 0, 0) }
+        if (newSemester ?: Timetable.stale(ui.context)) page.addView(newSemesterCard(h), ui.wide(bottom = 14f))
         if (holiday != null || (week != null && !exams)) page.addView(offCard(ui, holiday, week), ui.wide(bottom = 14f))
         // The class in progress or the next one is for the week the strip starts on, not another one swiped to, nor a day off.
         val home = !off && h.weekShift == 0 && day == homeDay(h.timetable, now)
@@ -342,6 +347,18 @@ object DayScreen {
         }
         hero?.let { moveUp(page, agenda, earlier, it, lifted!!, date) }
         return page
+    }
+
+    /** The timetable is last semester's ([Timetable.stale]): the new one, from TimeEdit, a tap away. */
+    private fun newSemesterCard(h: Host): View = h.ui.column().apply {
+        val ui = h.ui
+        val p = ui.p
+        background = ui.shape(Palette.mix(p.accent, p.surface, 0.16f), 18f)
+        setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(16))
+        addView(ui.label("New semester", p.accentText, 11f))
+        addView(ui.text("Get your new timetable", 26f, p.text, ui.f.sign), ui.wide(top = 4f))
+        addView(ui.text("This one is last semester's. TimeEdit has the new one once UM has set it.", 13f, p.muted), ui.wide(top = 2f))
+        addView(ConfirmDialog.button(ui, "Get from TimeEdit", p.accent, p.accentInk) { (h as? SpectrumHost)?.openTimeEdit() }, ui.wide(top = 12f))
     }
 
     /** The class last seen moved up, so it moves up when a new one takes the place, not at each redraw. */

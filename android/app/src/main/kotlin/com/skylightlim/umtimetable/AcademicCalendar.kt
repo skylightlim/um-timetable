@@ -12,15 +12,19 @@ import java.time.temporal.TemporalAdjusters
  * session's calendar when UM publishes it; outside these dates a week has no semester week.
  */
 object AcademicCalendar {
-    enum class Kind { TEACHING, BREAK, REVISION, EXAMS }
+    enum class Kind { TEACHING, BREAK, REVISION, EXAMS, BETWEEN }
 
-    /** A week of the semester: teaching week [n] of [of], or the mid-semester break, revision or exams. */
+    /**
+     * A week of the semester: teaching week [n] of [of], or the mid-semester break, revision or exams; or
+     * [Kind.BETWEEN], between one semester's exams and the next semester.
+     */
     data class Week(val kind: Kind, val n: Int = 0, val of: Int = 0)
 
     private class Period(val kind: Kind, val start: LocalDate, val weeks: Int)
 
     private fun p(kind: Kind, start: String, weeks: Int) = Period(kind, LocalDate.parse(start), weeks)
 
+    /** Each semester's weeks; the special semester is the last of a session, and few students have one. */
     private val SEMESTERS = listOf(
         // Semester I 2026/2027
         listOf(
@@ -43,10 +47,35 @@ object AcademicCalendar {
     fun semesterEnd(date: LocalDate): LocalDate? =
         SEMESTERS.map { it.last().let { end -> end.start.plusWeeks(end.weeks.toLong()).minusDays(1) } }.firstOrNull { it >= date }
 
-    /** The semester week [date] falls in, or null outside the calendar's semesters. */
+    private fun start(semester: List<Period>) = semester.first().start
+    private fun end(semester: List<Period>) = semester.last().let { it.start.plusWeeks(it.weeks.toLong()).minusDays(1) }
+
+    /**
+     * When the main semester (Semester I or II, not a special one) that [date] is in or before starts, and when
+     * the one before it ended, or null after the calendar's last, or before its first has had one before it.
+     */
+    fun mainSemester(date: LocalDate): Pair<LocalDate, LocalDate>? {
+        val main = SEMESTERS.indices.filter { (it + 1) % 3 != 0 } // each session: I, II, special
+        val i = main.firstOrNull { end(SEMESTERS[it]) >= date } ?: return null
+        if (i == 0) return null
+        return start(SEMESTERS[i]) to end(SEMESTERS[i - 1])
+    }
+
+    /**
+     * A timetable got on [got] is last semester's on [today]: a main semester starts within two weeks of [today] (or
+     * has), and [got] was before the one before it ended. Until then a timetable stays this semester's, even
+     * through its break; UM's next one is in TimeEdit some time before its first week.
+     */
+    fun stale(got: LocalDate, today: LocalDate): Boolean {
+        val (start, before) = mainSemester(today) ?: return false
+        return today >= start.minusDays(14) && got <= before
+    }
+
+    /** The semester week [date] falls in, between two semesters [Kind.BETWEEN], or null outside the calendar's semesters. */
     fun week(date: LocalDate): Week? {
         val monday = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        for (semester in SEMESTERS) {
+        for ((i, semester) in SEMESTERS.withIndex()) {
+            if (i > 0 && monday > end(SEMESTERS[i - 1]) && monday < start(semester)) return Week(Kind.BETWEEN)
             val total = semester.filter { it.kind == Kind.TEACHING }.sumOf { it.weeks }
             var taught = 0
             for (period in semester) {

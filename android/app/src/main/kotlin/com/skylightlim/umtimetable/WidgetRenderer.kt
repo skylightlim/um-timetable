@@ -168,6 +168,9 @@ object WidgetRenderer {
             e.from <= at || st == null || st.phase != Phase.IN_CLASS && e.from < at.plusMinutes(st.minutesAway.toLong())
         }
         val examCourse = exam?.let { e -> timetable.courses.firstOrNull { it.code == e.code } }
+        // A timetable with no class in the next six weeks (between semesters, at a weekend): the card says why, not
+        // "No timetable yet".
+        val nothingAhead = st == null && exam == null && timetable.sessions.isNotEmpty()
         val s = st?.session?.takeUnless { offToday || exam != null }
         val inner = widthDp - 2 * PAD
         val cardInner = inner - 2 * CARD_PAD_H
@@ -184,7 +187,7 @@ object WidgetRenderer {
         }
         when {
             exam != null -> if (examCourse != null) rv.setInt(R.id.card_bg, "setColorFilter", examCourse.color) else rv.tint(R.id.card_bg, k) { it.accent }
-            offToday -> rv.tint(R.id.card_bg, k) { Palette.mix(it.accent, it.surface, 0.16f) }
+            offToday || nothingAhead -> rv.tint(R.id.card_bg, k) { Palette.mix(it.accent, it.surface, 0.16f) }
             s == null -> rv.tint(R.id.card_bg, k) { it.accent }
             tutorial -> {
                 rv.tint(R.id.card_bg, k) { it.courseTint(s.course.color) }
@@ -228,10 +231,11 @@ object WidgetRenderer {
             // A tap on it: Week at the exam's week, as on the exam countdown.
             rv.setOnClickPendingIntent(R.id.card, ExamWidget.openWeek(context, exam.date))
             rv.setContentDescription(R.id.card, "$label, $left. $name, room ${MayaImport.roomName(exam.room)}. $code. Tap for its week.")
-        } else if (offToday) {
-            val words = offWords(holiday, week)
-            // After revision and exam weeks come the next semester's classes, which the app doesn't have yet.
-            val termEnd = AcademicCalendar.week(date)?.kind.let { it == AcademicCalendar.Kind.REVISION || it == AcademicCalendar.Kind.EXAMS }
+        } else if (offToday || nothingAhead) {
+            val words = if (holiday != null || week != null) offWords(holiday, week) else OffWords("Timetable", "No classes", listOf("None in the next six weeks"))
+            // After revision and exam weeks (and in the break after them) come the next semester's classes, which the
+            // app doesn't have yet.
+            val termEnd = AcademicCalendar.week(date)?.kind.let { it == AcademicCalendar.Kind.REVISION || it == AcademicCalendar.Kind.EXAMS || it == AcademicCalendar.Kind.BETWEEN }
             val next = st?.takeUnless { termEnd }?.let { "next class ${dayText(it.daysAhead, it.session.day, date)} ${clockText(it.session.start)}" }
             val sub = (words.sub + listOfNotNull(next)).joinToString(" · ")
             cardH += rv.picture(context, R.id.label, k, words.label.uppercase(), f.bold, 11f, cardInner, spacing = 0.12f) { it.accentText }.dp(context)

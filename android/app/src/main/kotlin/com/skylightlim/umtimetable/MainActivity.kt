@@ -1153,6 +1153,7 @@ class MainActivity : Activity(), SpectrumHost, TourHost {
             AcademicCalendar.Kind.BREAK -> "Break" to null
             AcademicCalendar.Kind.REVISION -> "Revision" to null
             AcademicCalendar.Kind.EXAMS -> "Exams" to null
+            AcademicCalendar.Kind.BETWEEN -> "Break" to null
             null -> "Week" to null
         }
         val words = if (semester?.kind == AcademicCalendar.Kind.TEACHING) "Week ${semester.n} of ${semester.of} of the semester" else name

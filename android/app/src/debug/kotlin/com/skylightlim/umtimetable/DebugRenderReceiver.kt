@@ -184,7 +184,9 @@ class DebugRenderReceiver : BroadcastReceiver() {
                     ?.let { i -> tt.sessions.filter { it.course == course }.sortedWith(compareBy({ it.day }, { it.start }))[i] }
                 ClassSheet.build(host, c, course, session, editing = intent.getBooleanExtra("edit", false)) {}
             }
-            else -> DayScreen.build(host, intent.getIntExtra("day", homeDay(Timetable.load(context), now)), if (intent.getBooleanExtra("sample", false)) samplePlans(host) else null)
+            // --ez newSemester true|false: with (or without) the card for a timetable that's last semester's.
+            else -> DayScreen.build(host, intent.getIntExtra("day", homeDay(Timetable.load(context), now)), if (intent.getBooleanExtra("sample", false)) samplePlans(host) else null,
+                if (intent.hasExtra("newSemester")) intent.getBooleanExtra("newSemester", false) else null)
         }
         if (intent.getBooleanExtra("fresh", false)) SpectrumStore.write(context, "course-marks", marksBefore ?: "{}")
         // --ez tapMore true: taps the first "Show more" before drawing, to check the toggle itself.

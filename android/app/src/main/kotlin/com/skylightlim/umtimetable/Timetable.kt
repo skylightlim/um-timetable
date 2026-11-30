@@ -221,6 +221,14 @@ class Timetable(
         /** The app's timetable as saved by the MAYA import (and TimeEdit's lecturers), if there is one. */
         fun local(context: Context): String? = File(context.filesDir, LOCAL).takeIf { it.exists() }?.readText()
 
+        /** The app's timetable is last semester's ([AcademicCalendar.stale]): got before the last one ended, a new one near. */
+        fun stale(context: Context, today: java.time.LocalDate = java.time.LocalDate.now()): Boolean {
+            val file = File(context.filesDir, LOCAL)
+            if (!file.exists()) return false
+            val got = java.time.Instant.ofEpochMilli(file.lastModified()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            return AcademicCalendar.stale(got, today)
+        }
+
         fun setLocal(context: Context, json: String?) {
             val file = File(context.filesDir, LOCAL)
             if (json == null) file.delete() else file.writeText(json)
