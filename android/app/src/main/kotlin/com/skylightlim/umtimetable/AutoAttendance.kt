@@ -374,7 +374,7 @@ object AutoAttendance {
         conn.readTimeout = 10_000
         return try {
             if (conn.responseCode != 200 || conn.contentLengthLong > 4_000_000) null
-            else conn.inputStream.use { input -> input.readNBytes(4_000_001).takeIf { it.size <= 4_000_000 } }
+            else conn.inputStream.use { input -> input.upTo(4_000_001).takeIf { it.size <= 4_000_000 } }
         } finally {
             conn.disconnect()
         }
@@ -497,6 +497,18 @@ object AutoAttendance {
     }
 
     private const val JOB_ID = 3102
+}
+
+/** The stream's first [max] bytes, or all of them if fewer (InputStream.readNBytes, which Android 12 doesn't have). */
+internal fun java.io.InputStream.upTo(max: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val part = ByteArray(8192)
+    while (out.size() < max) {
+        val n = read(part, 0, minOf(part.size, max - out.size()))
+        if (n < 0) break
+        out.write(part, 0, n)
+    }
+    return out.toByteArray()
 }
 
 /**

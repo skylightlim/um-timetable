@@ -15,4 +15,11 @@ class FeedbackScrubTest {
         assertEquals("""{"link":"x?sesskey=…","qrpass":"…"}""", Feedback.scrub("""{"link":"x?sesskey=Ab12","qrpass":"hunter2"}"""))
         assertEquals("nothing to take out: present 08:00", Feedback.scrub("nothing to take out: present 08:00"))
     }
+
+    @Test fun streamUpTo() {
+        val bytes = ByteArray(20_000) { it.toByte() }
+        org.junit.Assert.assertArrayEquals(bytes.copyOf(9_000), bytes.inputStream().upTo(9_000))
+        org.junit.Assert.assertArrayEquals(bytes, bytes.inputStream().upTo(64 * 1024))
+        assertEquals(0, ByteArray(0).inputStream().upTo(10).size)
+    }
 }

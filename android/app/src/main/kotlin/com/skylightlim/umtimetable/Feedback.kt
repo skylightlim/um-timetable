@@ -68,7 +68,7 @@ object Crashes {
         for (x in exits) {
             append("${stamp(x.timestamp)} · ${x.processName} · ${reason(x.reason)} · importance ${x.importance}${x.description?.let { " · $it" }.orEmpty()}\n")
             if (x.reason == ApplicationExitInfo.REASON_ANR || x.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
-                runCatching { x.traceInputStream?.use { it.readNBytes(64 * 1024).decodeToString() } }.getOrNull()?.let { append(it).append("\n") }
+                runCatching { x.traceInputStream?.use { it.upTo(64 * 1024).decodeToString() } }.getOrNull()?.let { append(it).append("\n") }
             }
         }
     }
