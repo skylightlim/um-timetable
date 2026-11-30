@@ -155,7 +155,7 @@ object SettingsSheet {
             // The tour a new user sees once ([Tour]), again.
             row(ui, "App tour", end = chevron(ui)) { Haptics.tick(page); h.showTour() },
             // An email to the app's maker.
-            row(ui, "Send feedback", end = chevron(ui)) { Haptics.tick(page); sendFeedback(context) },
+            row(ui, "Send feedback", end = chevron(ui)) { Haptics.tick(page); Feedback.send(context) },
             if (signedIn) {
                 lateinit var out: View
                 out = button(ui, "Sign out") { h.signOut(out) }
@@ -219,30 +219,6 @@ object SettingsSheet {
         }
         if (OtherAccounts.free(context) == null) return rows
         return rows + row(ui, "Mark another account", end = button(ui, "Add") { OtherAccounts.add(context) })
-    }
-
-    /** Where Send feedback writes to: the app's maker. */
-    private const val FEEDBACK = "chenyulim105@gmail.com"
-
-    /**
-     * Settings' Send feedback: the phone's email app, writing to the app's maker, with the app's version and the
-     * phone under the message so a problem can be traced. With no email app, the address is copied instead.
-     */
-    private fun sendFeedback(context: Context) {
-        val app = context.getString(R.string.app_name)
-        val (code, name) = Updater.installed(context)
-        val subject = "$app feedback"
-        val body = "\n\n—\n$app $name ($code) · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL}"
-        val mail = android.content.Intent(android.content.Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:$FEEDBACK?subject=${android.net.Uri.encode(subject)}&body=${android.net.Uri.encode(body)}"))
-            .putExtra(android.content.Intent.EXTRA_EMAIL, arrayOf(FEEDBACK))
-            .putExtra(android.content.Intent.EXTRA_SUBJECT, subject)
-            .putExtra(android.content.Intent.EXTRA_TEXT, body)
-        try {
-            context.startActivity(mail)
-        } catch (_: android.content.ActivityNotFoundException) {
-            context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Email", FEEDBACK))
-            android.widget.Toast.makeText(context, "No email app here: $FEEDBACK is copied.", android.widget.Toast.LENGTH_LONG).show()
-        }
     }
 
     private fun button(ui: Ui, text: String, onClick: () -> Unit) = ui.text(text, 14f, ui.p.accentText, ui.f.bodySemi).apply {

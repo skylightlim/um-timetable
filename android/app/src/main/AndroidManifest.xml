@@ -31,6 +31,7 @@
         android:required="false" />
 
     <application
+        android:name=".App"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -164,6 +165,13 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_info" />
         </receiver>
+
+        <!-- Send feedback's attachments, for the email app it opens (Feedback, FeedbackFiles). -->
+        <provider
+            android:name=".FeedbackFiles"
+            android:authorities="com.skylightlim.umtimetable.feedback"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <!-- The exam countdown. Boot and time changes reach it through TimetableWidget, which renders both. -->
         <receiver

@@ -126,6 +126,11 @@ class DebugSpectrumReceiver : BroadcastReceiver() {
             Log.i("UMTimetable", "debug: haptic $kind at ${Haptics.level(c)}")
             return
         }
+        // --es feedback files: Send feedback's attachments written (cache/feedback), not sent: logged as "feedback:".
+        if (intent.getStringExtra("feedback") == "files") {
+            Feedback.prepare(c).forEach { f -> Log.i("UMTimetable", "feedback: ${f.name} ${f.length()} bytes, ${f.readLines().size} lines") }
+            return
+        }
         // --es signin check: the evening's sign-in check now, as its alarm runs it (logged as "sign-in check: …" in
         // the attendance log; a notification only when Microsoft wants the user).
         if (intent.getStringExtra("signin") == "check") {
